@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-11-27 23:49
+  updated: 2026-11-28 00:08
 ---
 
 # vfast — Status
@@ -21,8 +21,8 @@ except the first item:
   preview for Cut - [[range-navigation]]. Bulk Trim no longer skips rows silently (logs reasons, refuses half-filled rows);
   the user's original "only clip_2/clip_3" cause was never confirmed.
 - build.bat at the repo root (args: exe, nopip) - [[packaging]]. dist/vfast.exe (0.1.2) rebuilt 2026-11-04; vfast-setup.exe not.
-- Standalone Screen Recorder launcher (tkinter, onedir exe, red-dot icon Desktop shortcut) built 2026-11-27, window up ~1.1 s;
-  recording itself untested - [[recorder-launcher]].
+- Standalone Screen Recorder launcher (tkinter, onedir exe, red-dot icon Desktop shortcut) built 2026-11-27, window up ~1.1 s; 2026-11-28 added mic colour fix,
+  console with clickable result path, About page (last exe rebuild pending: close the app first); recording itself untested - [[recorder-launcher]].
 
 **Open:** real-mpv click-test of jump-to-range; real-mic + kill test of the new screen-record flow; rebuild the installer and test
 the built exe; commit these changes (not committed). Everything else is in [[todo-list]].

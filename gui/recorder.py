@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import webbrowser
 from tkinter import filedialog, ttk
 
 from core import settings
@@ -28,6 +29,21 @@ def _resource_path(rel: str) -> str:
     return os.path.join(base, rel)
 
 
+GITHUB_URL = "https://github.com/okik4zuya/vfast"
+
+
+def _version() -> str:
+    # Frozen: VERSION sits at the bundle root (see recorder.spec); dev: gui/VERSION.
+    for path in (os.path.join(getattr(sys, "_MEIPASS", ""), "VERSION"),
+                 os.path.join(os.path.dirname(os.path.abspath(__file__)), "VERSION")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError:
+            continue
+    return "?"
+
+
 def _default_filename() -> str:
     return f"recording_{datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')}.mp4"
 
@@ -37,7 +53,7 @@ class RecorderApp(tk.Tk):
         super().__init__()
         self.title("vfast Screen Recorder")
         self.configure(bg=BG)
-        self.geometry("460x400")
+        self.geometry("460x425")
         self.resizable(False, False)
         try:
             self.iconbitmap(_resource_path("assets/icon/recorder-icon.ico"))
@@ -137,6 +153,10 @@ class RecorderApp(tk.Tk):
                                highlightthickness=1, highlightbackground="#333333")
         self.console.grid(row=6, column=0, columnspan=3, sticky="nsew", pady=(10, 0))
         f.rowconfigure(6, weight=1)
+
+        about = tk.Label(f, text="About", bg=BG, fg=MUTED, cursor="hand2", font=("Segoe UI", 9, "underline"))
+        about.grid(row=7, column=2, sticky="e", pady=(4, 0))
+        about.bind("<Button-1>", lambda _e: self._about())
         self.console.tag_configure("link", foreground="#4aa3ff", underline=True)
         self.console.tag_bind("link", "<Enter>", lambda _e: self.console.configure(cursor="hand2"))
         self.console.tag_bind("link", "<Leave>", lambda _e: self.console.configure(cursor=""))
@@ -161,6 +181,34 @@ class RecorderApp(tk.Tk):
         c.insert("end", "\n")
         c.see("end")
         c.configure(state="disabled")
+
+    def _about(self):
+        win = tk.Toplevel(self)
+        win.title("About")
+        win.configure(bg=BG)
+        win.resizable(False, False)
+        win.transient(self)
+        try:
+            win.iconbitmap(_resource_path("assets/icon/recorder-icon.ico"))
+        except tk.TclError:
+            pass
+        tk.Label(win, text="vfast Screen Recorder", bg=BG, fg=FG, font=("Segoe UI", 14, "bold")).pack(
+            padx=30, pady=(22, 2))
+        tk.Label(win, text=f"Version {_version()}", bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack()
+        tk.Label(win, text="Fast-launch full-screen + microphone recorder\n"
+                           "from the vfast video toolkit.\n"
+                           "Records crash-safe to MKV, saves as MP4.",
+                 bg=BG, fg=FG, justify="center", font=("Segoe UI", 10)).pack(padx=30, pady=14)
+        link = tk.Label(win, text=GITHUB_URL, bg=BG, fg="#4aa3ff", cursor="hand2",
+                        font=("Segoe UI", 10, "underline"))
+        link.pack()
+        link.bind("<Button-1>", lambda _e: webbrowser.open(GITHUB_URL))
+        ttk.Button(win, text="Close", command=win.destroy).pack(pady=(18, 20))
+        win.update_idletasks()
+        x = self.winfo_rootx() + (self.winfo_width() - win.winfo_width()) // 2
+        y = self.winfo_rooty() + (self.winfo_height() - win.winfo_height()) // 2
+        win.geometry(f"+{x}+{y}")
+        win.grab_set()
 
     def _reveal(self, path: str):
         if os.path.exists(path):

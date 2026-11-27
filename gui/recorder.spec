@@ -13,6 +13,7 @@ a = Analysis(
     datas=[
         (os.path.join(ROOT, 'bin', 'ffmpeg.exe'), 'bin'),
         (os.path.join(ROOT, 'assets', 'icon', 'recorder-icon.ico'), 'assets/icon'),
+        (os.path.join(SPECPATH, 'VERSION'), '.'),
     ],
     hiddenimports=[],
     hookspath=[],

@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-11-27 23:49
+  updated: 2026-11-28 00:08
 ---
 
 # vfast — Memory Index
@@ -23,13 +23,14 @@ metadata:
 - [screen-record.md](memories/screen-record.md) — Screen Record: A/V sync + black-start fix (confirmed), crash-safe MKV→MP4 recording + recovery (untested)
 - [range-navigation.md](memories/range-navigation.md) — Cut/Trim jump-to-range (field click seeks, ▶ per row, scrub) + bulk_trim silent-skip fix; design decisions
 - [ui-layout-pass.md](memories/ui-layout-pass.md) — collapsible sidebar (Ctrl+B), collapsed-by-default log console, fixed transport + capped mpv preview, settings.json prefs
-- [recorder-launcher.md](memories/recorder-launcher.md) — standalone fast tkinter Screen Recorder (onedir exe, red-dot icon shortcut), build-recorder.bat
+- [recorder-launcher.md](memories/recorder-launcher.md) — standalone fast tkinter Screen Recorder (onedir exe, red-dot icon shortcut, console, About), build-recorder.bat
 
 ## Change log
 
 Per-session detail lives in each memory file's own change log (see files above and [[status]]'s
 Archive), not here — this index only tracks when it was last reorganized.
 
+- 2026-11-28 00:08: Updated [[recorder-launcher]] line (console, About).
 - 2026-11-27 23:49: Added [[recorder-launcher]] pointer.
 - 2026-11-04 07:25: Added [[screen-record]] and [[range-navigation]] pointers.
 - 2026-10-16 07:47: Added [[cut-trim-spec]] pointer.

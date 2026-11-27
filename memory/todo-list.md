@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-11-27 23:49
+  updated: 2026-11-28 00:08
 ---
 
 # vfast — To-Do
@@ -89,3 +89,5 @@ metadata:
 - [x] Add `build.bat` at the repo root for the GUI (exe + installer; args `exe`, `nopip`) — see [[packaging]]
 - [x] Standalone Screen Recorder launcher (gui/recorder.py, onedir exe, red-dot icon, Desktop shortcut, build-recorder.bat) — see [[recorder-launcher]]
 - [ ] Recorder launcher: real recording test with a microphone (Start → Stop → MP4, kill-test recovery, close-while-recording prompt) and compare launch time with vfast.exe — see [[recorder-launcher]]
+- [ ] Rebuild the recorder exe (`build-recorder.bat noshortcut`, close the app first) so the console + About + mic colours ship in the Desktop shortcut's exe - see [[recorder-launcher]]
+- [ ] Recorder launcher: optionally add it to the NSIS installer (copy files + Desktop/Start Menu shortcut) for new machines - see [[recorder-launcher]]

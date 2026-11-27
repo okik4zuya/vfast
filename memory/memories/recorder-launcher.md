@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T1
   created: 2026-11-27 23:49
-  updated: 2026-11-27 23:49
+  updated: 2026-11-28 00:08
 ---
 
 # Screen Recorder launcher
@@ -17,9 +17,23 @@ User uses Screen Record constantly and vfast.exe (213 MB PyInstaller **onefile**
 - Icon: `assets/icon/make_recorder_icon.py` = app-icon-1024 + white-ringed red dot bottom-right → `assets/icon/recorder-icon.ico` (hand-written multi-res ICO, see [[app-icon]]).
 - `build-recorder.bat` (root): build + Desktop shortcut "vfast Screen Recorder"; args `noshortcut`, `shortcut` (shortcut only). Separate from `build.bat` ([[packaging]]); not in the NSIS installer.
 
+## UI additions (2026-11-28, from user feedback)
+- **Combobox colours:** ttk `clam` paints readonly/disabled fields light grey with grey text → fixed with explicit `style.map` (fieldbackground/foreground/background for readonly+disabled) and `option_add("*TCombobox*Listbox...")` for the dropdown list.
+- **Title bug:** window title stayed "● REC hh:mm:ss" after Stop → reset in `_on_stopped`.
+- **Console** (Text widget, bottom): recorder log lines + `[ScreenRecord] Saved <path>` / `Recovered <path>` with the path as a clickable link (`explorer /select,`). Replaced an earlier "Open containing folder" label the user did not want.
+- **About** (small "About" link, bottom right → Toplevel): name, version (reads `VERSION`; bundled via recorder.spec datas), description, GitHub link https://github.com/okik4zuya/vfast.
+- Screenshot-testing tip: grab the Toplevel by its `winfo_rootx/rooty` with `-topmost` set, otherwise PIL's ImageGrab captures the editor on top.
+
+## Gotchas
+- Rebuild fails with `PermissionError ... python313.dll` while a recorder window is open (the DLL is locked): close the app first. Don't kill by process name (could hit a running vfast / a recording).
+- Writing Python via a bash heredoc turns `
+` inside string literals into real newlines (SyntaxError) — use the Edit tool for those lines.
+- Adding a new shortcut on another machine: copy `distfast-recorder\` and create the shortcut by hand, or run `build-recorder.bat` from the repo; NSIS installer integration offered, not done.
+
 ## Verified (2026-11-27)
 Dev run: window up in 0.55 s. Built exe: window visible after 1.11 s on first run (this includes Defender's first scan). Not measured against vfast.exe (a kill-by-name was denied while another vfast might be running). Shortcut created on the Desktop.
-**Not verified:** an actual recording (no dshow microphone is listed on this machine — `list_microphones()` returns [] here), Stop/remux from the new UI, close-while-recording prompt.
+**Not verified:** the 2026-11-28 UI changes in the built exe (the last rebuild with About failed on the locked DLL), clicking the console link / About link in the exe, an actual recording (no dshow microphone is listed on this machine — `list_microphones()` returns [] here), Stop/remux from the new UI, close-while-recording prompt.
 
 ## Change log
 - 2026-11-27 23:49: Created. Built, shortcut made, startup timed; recording itself untested.
+- 2026-11-28 00:08: Added combobox colour fix, title reset, console with clickable result path, About page; last rebuild (About) pending because the exe was open.
