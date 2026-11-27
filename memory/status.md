@@ -5,27 +5,27 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-10-16 08:30
+  updated: 2026-11-27 23:49
 ---
 
 # vfast — Status
 
 ## Current state
 
-**v0.1.1 committed (2026-10-16).** HEAD `fee0053 v0.1.1` on top of `eed7371 Add Effects panel and per-video spec persistence
-(Cut, Trim, Overlay, Effects)`; `gui/VERSION` = 0.1.1; working tree clean. Release notes for v0.1.1 were drafted in chat
-(not stored in the repo).
+**2026-11-04, uncommitted on top of v0.1.1 (HEAD fee0053); gui/VERSION = 0.1.2.** Work since v0.1.1, all headless-verified
+(98 unit tests pass: cd gui, then venv-gui/Scripts/python -m unittest discover -s tests -t .), none click-tested by the user
+except the first item:
+- Screen Record: black start + A/V desync fixed (user confirmed); now records to .rec.mkv and remuxes to MP4 on Stop, leftovers
+  auto-recovered - [[screen-record]].
+- Cut/Trim jump-to-range: field click/Enter seeks, one ▶ per range row (left of Start), Trim single ▶, timeline scrub, "join"
+  preview for Cut - [[range-navigation]]. Bulk Trim no longer skips rows silently (logs reasons, refuses half-filled rows);
+  the user's original "only clip_2/clip_3" cause was never confirmed.
+- build.bat at the repo root (args: exe, nopip) - [[packaging]]. dist/vfast.exe (0.1.2) rebuilt 2026-11-04; vfast-setup.exe not.
+- Standalone Screen Recorder launcher (tkinter, onedir exe, red-dot icon Desktop shortcut) built 2026-11-27, window up ~1.1 s;
+  recording itself untested - [[recorder-launcher]].
 
-Shipped in the code: Effects panel (21 presets / 25 packs, one ffmpeg pass with Overlay + speed + audio, live mpv preview,
-Test 10s, `presets/vfx.py` CLI) - [[effects-panel]]; per-video spec persistence with a shared engine (`core/sidecar.py`) for
-Cut, Trim, Overlay and Effects: `<video>.cut|trim|overlay|effects.json`, "Spec ▾" menu (Save writes beside the video without a
-dialog, Load..., Reset), banner for specs that no longer fit the video - [[cut-trim-spec]]. Trim stores BOTH the single range
-and the bulk rows in `<video>.trim.json`. Selected video is kept across panels (`App.selected_video`, [[ui-layout-pass]]).
-80 unit/integration tests (`cd gui && ..\venv-gui\Scripts\python -m unittest discover -s tests -t .`) plus real-app scripts pass.
-
-**Open:** nothing click-tested by the user (real mouse, real file dialogs, look strengths on real footage); `dist\vfast.exe` /
-`vfast-setup.exe` not rebuilt for v0.1.1 as far as this memory knows (commands: pyinstaller gui\vfast.spec, then makensis
-gui\installer.nsi - see [[packaging]]). Older open items are in [[todo-list]].
+**Open:** real-mpv click-test of jump-to-range; real-mic + kill test of the new screen-record flow; rebuild the installer and test
+the built exe; commit these changes (not committed). Everything else is in [[todo-list]].
 
 ## Archive
 
@@ -53,3 +53,4 @@ gui\installer.nsi - see [[packaging]]). Older open items are in [[todo-list]].
   exe + `vfast-setup.exe` rebuilt - [[app-icon]], [[packaging]]. All headless/screenshot-verified, not click-tested.
 - 2026-10-16: Effects panel + engine ([[effects-panel]]); selected video kept across panels; Cut/Trim/Overlay/Effects spec
   persistence on `core/sidecar.py` ([[cut-trim-spec]]); sidebar padding tightened so 13 buttons fit minsize 520.
+- 2026-11-03/04: Screen Record sync fix + crash-safe MKV recording ([[screen-record]]); Cut/Trim jump-to-range and bulk_trim fix ([[range-navigation]]); build.bat ([[packaging]]).

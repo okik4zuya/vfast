@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-11-04 07:03
+  updated: 2026-11-27 23:49
 ---
 
 # vfast — To-Do
@@ -44,7 +44,9 @@ metadata:
 - [ ] gui/: Cut panel mpv-embed — enabled native mpv OSC seekbar (always-visible, click-drag
       scrubbing); rendering verified via screenshot, drag-to-seek UNCONFIRMED by user click-test
       — see [[cut-panel-mpv-embed]] session 12
-- [ ] gui/: test screen recording Start/Stop against a real microphone
+- [x] gui/: screen record — fix ~5 s black start + A/V desync (wallclock timestamps, cfr, aresample, ffmpeg log) — user confirmed — see [[screen-record]]
+- [x] gui/: screen record — record to .rec.mkv, remux to MP4 on Stop, auto-recover leftovers on panel open/Start — see [[screen-record]]
+- [ ] gui/: test screen recording Start/Stop against a real microphone, incl. the MKV→MP4 remux and a kill test (`taskkill /f /im ffmpeg.exe`, reopen the panel → MP4 recovered); also check whether closing the GUI mid-recording leaves an orphan ffmpeg
 - [x] gui/: run `pyinstaller gui/vfast.spec`, verify bundled bin/ resolves under frozen exe — see [[packaging]]
 - [x] gui/: run `makensis gui/installer.nsi` — compiles clean; NOT yet click-tested install/uninstall on a clean machine
 - [ ] gui/: fixed a packaging bug where Download panel's yt-dlp call would break in the shipped exe (frozen re-entry point added) — see [[packaging]]; retest Download panel inside an actually-installed copy, not just dist/vfast.exe
@@ -76,11 +78,14 @@ metadata:
 - [ ] Verify the new icon in a real install (re-run `vfast-setup.exe`, re-create the desktop shortcut); installer also bundles the loading overlay + layout pass, not click-tested
 - [x] gui/: Effects panel (21 presets, 25 packs, one-render pipeline with Overlay + speed + audio, per-video spec, live mpv preview, `presets/vfx.py` CLI, 45 tests) - see [[effects-panel]]
 - [ ] gui/: click-test the Effects panel for real (checkbox/pack clicks, live preview in mpv, Test 10s, Render, switching videos, leaving and returning) and tune preset strengths on real footage - UNCONFIRMED, see [[effects-panel]]
-- [ ] Rebuild exe + `vfast-setup.exe` for v0.1.1 (pyinstaller gui\vfast.spec --noconfirm --clean --distpath dist --workpath build, then makensis gui\installer.nsi), open the Effects tab in the built exe, then publish the release
+- [ ] Rebuild `vfast-setup.exe` (`.\build.bat`): `dist\vfast.exe` 0.1.2 was rebuilt on 2026-11-04 with `build.bat nopip exe` (includes jump-to-range + screen-record changes) but the installer was not; then open Cut/Trim/Effects/Screen Record in the built exe and publish the release
 - [ ] gui/: move the duplicated `_SPEED_TIERS` in panels/trim.py, cut.py, overlay.py onto `core.render.SPEED_TIERS`
 - [x] gui/: persist Cut and Trim specs per video with Save/Load by file name — see [[cut-trim-spec]]
 - [ ] gui/: click-test Cut/Trim spec persistence with real mouse + real Save/Load dialogs — see [[cut-trim-spec]]
 - [x] gui/: Overlay autosave/restore per video on the shared spec session (decided with the user) — see [[cut-trim-spec]]
 - [x] gui/core/trim.py `bulk_trim`: every row accounted for (skip reasons logged, `clip_<row>` naming, per-row summary); Run Bulk Trim refuses half-filled/invalid rows; 6 tests in tests/test_bulk_trim.py. Original cause (row 1 skipped vs ffmpeg failure) never confirmed from the user's log
 - [x] gui/: Cut/Trim jump-to-range: field click/Enter seeks the player, one ▶ per range row (Trim single: one ▶ beside the fields) + `PreviewOptions` checkboxes (jump on click; Cut 'join'), timeline handle scrub — core/range_nav.py, widgets/preview_options.py, MpvEmbed.seek_to/seek_to_throttled; 12 tests in tests/test_range_nav.py + headless widget/panel smoke
-- [ ] gui/: click-test jump-to-range with a real video in real mpv (field focus seek, Preview stops on End, 'with join' sequence, scrub smoothness, ▶ per row fits the 345 px right pane (row needs ~325 px), Trim bulk + single) — UNCONFIRMED; seek ordering/IPC only tested against fakes
+- [ ] gui/: click-test jump-to-range ([[range-navigation]]) with a real video in real mpv (field focus seek, ▶ stops on End, 'with join' sequence, scrub smoothness, ▶ per row fits the 345 px right pane (row needs ~325 px), Trim bulk + single) — UNCONFIRMED; seek ordering/IPC only tested against fakes
+- [x] Add `build.bat` at the repo root for the GUI (exe + installer; args `exe`, `nopip`) — see [[packaging]]
+- [x] Standalone Screen Recorder launcher (gui/recorder.py, onedir exe, red-dot icon, Desktop shortcut, build-recorder.bat) — see [[recorder-launcher]]
+- [ ] Recorder launcher: real recording test with a microphone (Start → Stop → MP4, kill-test recovery, close-while-recording prompt) and compare launch time with vfast.exe — see [[recorder-launcher]]

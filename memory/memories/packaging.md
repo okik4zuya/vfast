@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-12 10:48
-  updated: 2026-10-14 18:18
+  updated: 2026-11-04 07:25
 ---
 
 # vfast GUI packaging: PyInstaller + NSIS
@@ -113,3 +113,4 @@ a stale cached build.
   `collect_submodules` sys.path-timing no-op in the first attempted fix). Verified via TOC grep and
   a real exe launch (stayed running past a 6s timeout instead of crashing immediately).
 - 2026-10-14 18:18: Rebuilt `dist/vfast.exe` (`pyinstaller gui/vfast.spec --noconfirm --clean --distpath dist --workpath build`, ~3.5 min) and `vfast-setup.exe` (makensis) after the ICO fix; exe now embeds 7 RT_ICON images. Includes the panels, loading overlay and layout pass. See [[app-icon]].
+- 2026-11-04 07:25: Added `build.bat` at the repo root (`build.bat` = exe + installer, `exe` = exe only, `nopip` = skip pip install; checks venv-gui and bin/*.exe, finds makensis in PATH or Program Files (x86)). Ran `build.bat nopip exe`: `dist/vfast.exe` (0.1.2) built in ~4 min with the new range_nav/preview_options modules inside; installer not rebuilt, exe not click-tested. `yt2s/build.bat` is a different app.

@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T1
   created: 2026-10-14 15:30
-  updated: 2026-10-14 15:36
+  updated: 2026-11-04 07:25
 ---
 
 # Trim panel -> Cut-style layout (DONE 2026-10-14, headless-verified, not click-tested)
@@ -42,3 +42,4 @@ user types times by hand. Cut/Overlay now pick times while watching the video in
 ## Change log
 - 2026-10-14 15:30: Created from the user's request; nothing implemented yet.
 - 2026-10-14 15:36: Implemented. Extracted `VideoPane` (video dropdown + MpvEmbed + transport + hint) and switched Cut and Overlay to it too; their regression tests still pass.
+- 2026-11-04 07:25: Bulk Trim no longer drops rows silently, and Trim gained jump/preview ▶ buttons — see [[range-navigation]].
