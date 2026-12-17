@@ -19,6 +19,7 @@ STEPS = [
     ("cut", "Cut", "✂"),
     ("overlay", "Overlay", "🔲"),
     ("effects", "Effects", "✨"),
+    ("voiceover", "Voiceover", "🎙"),
     ("screen_record", "Screen Record", "⏺"),
     ("download", "Download", "⬇"),
     ("about", "About", "ℹ"),
@@ -26,6 +27,7 @@ STEPS = [
 
 _EXPANDED_W = 160
 _COLLAPSED_W = 56
+_BUTTON_H = 26  # CTk default is 28: one px row less per button is what lets the 14th fit
 
 
 class Sidebar(ctk.CTkFrame):
@@ -50,10 +52,12 @@ class Sidebar(ctk.CTkFrame):
                 self,
                 text=f"{icon}  {label}",
                 width=_EXPANDED_W - 16,
+                height=_BUTTON_H,
                 anchor="w",
                 command=lambda n=name: self.app.show_panel(n),
             )
-            btn.grid(row=i, column=0, padx=8, pady=(6 if i == 0 else 3, 3))  # tight: 13 buttons must fit minsize 520
+            # tight: 14 buttons must fit minsize 520 (456 px of sidebar: 14 x 26 + pads = 424)
+            btn.grid(row=i, column=0, padx=8, pady=(6 if i == 0 else 2, 2))
             self.buttons[name] = btn
             self._labels[name] = (label, icon)
             Tooltip(btn, label, enabled=lambda: self.collapsed)

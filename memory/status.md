@@ -5,30 +5,33 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-11-28 00:08
+  updated: 2026-12-17 11:51
 ---
 
 # vfast — Status
 
 ## Current state
 
-**2026-11-04, uncommitted on top of v0.1.1 (HEAD fee0053); gui/VERSION = 0.1.2.** Work since v0.1.1, all headless-verified
-(98 unit tests pass: cd gui, then venv-gui/Scripts/python -m unittest discover -s tests -t .), none click-tested by the user
-except the first item:
-- Screen Record: black start + A/V desync fixed (user confirmed); now records to .rec.mkv and remuxes to MP4 on Stop, leftovers
-  auto-recovered - [[screen-record]].
-- Cut/Trim jump-to-range: field click/Enter seeks, one ▶ per range row (left of Start), Trim single ▶, timeline scrub, "join"
-  preview for Cut - [[range-navigation]]. Bulk Trim no longer skips rows silently (logs reasons, refuses half-filled rows);
-  the user's original "only clip_2/clip_3" cause was never confirmed.
-- build.bat at the repo root (args: exe, nopip) - [[packaging]]. dist/vfast.exe (0.1.2) rebuilt 2026-11-04; vfast-setup.exe not.
-- Standalone Screen Recorder launcher (tkinter, onedir exe, red-dot icon Desktop shortcut) built 2026-11-27, window up ~1.1 s; 2026-11-28 added mic colour fix,
-  console with clickable result path, About page (last exe rebuild pending: close the app first); recording itself untested - [[recorder-launcher]].
-
-**Open:** real-mpv click-test of jump-to-range; real-mic + kill test of the new screen-record flow; rebuild the installer and test
-the built exe; commit these changes (not committed). Everything else is in [[todo-list]].
+**2026-12-17 11:51. HEAD bbb1ef5, gui/VERSION 0.1.2, all work UNCOMMITTED (user: don't commit yet).**
+- Voiceover: phases 0-4 of 7 DONE (ElevenLabs) - [[voiceover-panel]]. Voice sources D23-D27: ElevenLabs + **Recorded**
+  + edge-tts. **Recorded R1 + R2 DONE** (spec v2 + takes, core/vo_record.py, panel Source / Mic / ⏺ Rec / takes;
+  suite 366 OK); the user recorded a real take successfully. ElevenLabs fails on Free with Rangga (Voice Library voice:
+  no API on Free; premade worked). **Next: the user picks the TTS route** (premade on Free / paid / edge-tts E1-E3 /
+  recording only); remaining R3 click-tests - [[voiceover-engines]].
+- Cut speed-up ranges: Phases 1-2 of 4 done, not click-tested; Phase 3 waits for the user - [[cut-speed-ranges]].
+- Denoise presets: user still has to listen - [[denoise-voice-presets]] (matters for Recorded's Clean option).
+- Rust rewrite assessed: not worth it; onedir build offered, awaiting the user - [[packaging]].
+- Open: click-tests, installer rebuild, commit - [[todo-list]].
 
 ## Archive
 
+- 2026-12-17 11:51: session end - voice sources decided (D23-D27), Recorded engine R1+R2 built, first real take OK, ElevenLabs Free/library-voice limit confirmed - [[voiceover-engines]].
+- 2026-12-17 11:35: Recorded engine R2 (panel) built and tested - [[voiceover-engines]].
+- 2026-12-17 11:23: Recorded engine R1 (core only) built and tested - [[voiceover-engines]].
+- 2026-12-17 10:57: voice sources compared from official pages; user chose ElevenLabs + Recorded + edge-tts, Recorded first; plan in [[voiceover-engines]].
+- 2026-12-17: Voiceover plan created (05:15), phases 0-3 built and tested (07:51), phase 4a panel (08:24), phase 4b Generate/Render + first live call + preview prototype (08:55) - [[voiceover-panel]].
+- 2026-12-09: speed-up ranges Phases 1-2 (143 tests, headless + screenshots) - [[cut-speed-ranges]], [[cut-trim-spec]].
+- 2026-12-03 (state block before the speed-ranges session, condensed): **2026-12-03 10:41, on top of HEAD bbb1ef5; gui/VERSION = 0.1.2; everything below is UNCOMMITTED (user: don't commit yet).** Latest session (audio): "silent parts" in a recording = quiet webcam mic + driver gate, not code. Recorder got Mic boost + "Normalize (experimental)", which failed live (noise +30 dB on a -46 dB floor) -> default off - [[screen-record]]. Frozen exe lacked the RNNoise model -> vfast.spec fixed - [[packaging]]. Denoise panel got Voice - Natural / Voice - Clean presets (RNNoise only as a look-ahead gate detector, because the user heard every RNNoise-processed voice as robotic/watery), an auto analysis card (consonant-band status) and pause-noise depth - [[denoise-voice-presets]]. 110 tests pass; headless screenshots only. User is rebuilding with `build.bat`; next: they LISTEN to preset output (never judged by ear yet). Recorder exe needs `build-recorder.bat` separatel ...
 - 2026-09-11: Memory system freshly scaffolded, adapting only ARTi's `memory/` folder convention —
   this is a Windows video-processing tool repo, not an ARTi research/manuscript project, so no
   idea/writing/literature/submission folders or `arti-db` project registration were created.
@@ -37,7 +40,7 @@ the built exe; commit these changes (not committed). Everything else is in [[tod
   several real bugs along the way (invisible preview from a `pack_propagate`/`grid_propagate`
   mismatch, layout overflow hiding controls, `SegmentRowList` not auto-selecting new rows). Also
   shipped Refresh button, task-completion log reporting, Cut timeline active-range highlighting,
-  build-speed tiers, output-filename fields, closed 4/5 `inbox/ide.md` items (project folder, Open
+  build-speed tiers, output-filename fields, closed 4/5 inbox ide-notes items (project folder, Open
   Folder button, mpv OSD clock, dshow mic detection), added arnndn denoise, and verified the
   Download panel end-to-end against real YouTube URLs. Full session-by-session detail archived in
   [[cut-panel-mpv-embed]] and [[gui-rewrite]] — not repeated here to keep this file from growing
@@ -46,11 +49,11 @@ the built exe; commit these changes (not committed). Everything else is in [[tod
   width-driven preview + draggable sash, scrollable left pane + Home/End; locked app icon wired into
   build; NSIS installer built; frozen-exe `panels` import fix (`sys.path.insert` before
   `collect_submodules`). Detail in [[cut-panel-mpv-embed]] and [[packaging]].
-- 2026-10-14: Overlay engine prototype (`core/overlay.py`) + `vfast-overlay` skill; see [[overlay-engine]].
+- 2026-10-14: Overlay engine prototype (`gui/core/overlay.py`) + `vfast-overlay` skill; see [[overlay-engine]].
 - 2026-10-14: Layout pass (collapsible sidebar, collapsed log console, fixed transport, capped preview) -
   [[ui-layout-pass]]; tab-switch speedup + loading overlay - [[panel-loading]]; Trim rebuilt on the Cut layout -
   [[trim-panel-redesign]]; Overlay panel - [[overlay-engine]]; blurry shortcut icon fixed (ICO had only 16px) and
   exe + `vfast-setup.exe` rebuilt - [[app-icon]], [[packaging]]. All headless/screenshot-verified, not click-tested.
 - 2026-10-16: Effects panel + engine ([[effects-panel]]); selected video kept across panels; Cut/Trim/Overlay/Effects spec
-  persistence on `core/sidecar.py` ([[cut-trim-spec]]); sidebar padding tightened so 13 buttons fit minsize 520.
+  persistence on `gui/core/sidecar.py` ([[cut-trim-spec]]); sidebar padding tightened so 13 buttons fit minsize 520.
 - 2026-11-03/04: Screen Record sync fix + crash-safe MKV recording ([[screen-record]]); Cut/Trim jump-to-range and bulk_trim fix ([[range-navigation]]); build.bat ([[packaging]]).

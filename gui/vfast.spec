@@ -32,7 +32,11 @@ a = Analysis(
         (os.path.join(ROOT, 'bin', 'ffmpeg.exe'), 'bin'),
         (os.path.join(ROOT, 'bin', 'ffprobe.exe'), 'bin'),
         (os.path.join(ROOT, 'bin', 'mpv.exe'), 'bin'),
+        # RNNoise model for the Denoise panel's arnndn method (core/paths.py:rnnoise_model_path).
+        (os.path.join(ROOT, 'bin', 'models', 'rnnoise-general.rnnn'), 'bin/models'),
         (os.path.join(ROOT, 'assets', 'icon', 'app-icon.ico'), 'assets/icon'),
+        # Lua script run inside the embedded mpv: Cut's range badge + Simulate (core/paths.py:mpv_script_path)
+        (os.path.join(ROOT, 'assets', 'mpv', 'vfast_ranges.lua'), 'assets/mpv'),
         (os.path.join(SPECPATH, 'VERSION'), '.'),
         (os.path.join(ROOT, 'venv-gui', 'Lib', 'site-packages', 'customtkinter'), 'customtkinter'),
     ],

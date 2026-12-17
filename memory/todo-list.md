@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-11-28 00:08
+  updated: 2026-12-17 11:51
 ---
 
 # vfast — To-Do
@@ -68,7 +68,7 @@ metadata:
 - [x] Rebuild exe + `vfast-setup.exe` so the Overlay panel ships (pyinstaller --clean, then makensis)
 - [ ] gui/: Cut panel — Set Start/End buttons replaced by ⏺ beside each Start/End field (`SegmentRowList(on_capture=...)`, row selected by focus, no Select button; Trim unchanged); headless-verified, UNCONFIRMED by user — see [[cut-panel-mpv-embed]]
 - [ ] gui/: click-test the new ghost ✕ + delete confirmation in Cut, Trim and Overlay (real dialog; Trim's rows now also use ✕ instead of the Delete text button) — see [[cut-panel-mpv-embed]]
-- [x] gui/: rebuild the Trim panel on the Cut layout (embedded mpv, ⏺ time capture, shared `widgets/video_pane.py`) — see [[trim-panel-redesign]]
+- [x] gui/: rebuild the Trim panel on the Cut layout (embedded mpv, ⏺ time capture, shared `gui/widgets/video_pane.py`) — see [[trim-panel-redesign]]
 - [ ] gui/: click-test Trim (real mpv ⏺ capture for single + bulk, Run Trim, Run Bulk Trim) and re-check Cut/Overlay after the VideoPane refactor — UNCONFIRMED
 - [x] gui/: speed up tab switching + loading overlay (single cached ffprobe, off-thread warm-up, `App._show_panel` overlay) — see [[panel-loading]]
 - [ ] gui/: click-test the loading overlay/spinner on a real folder with many videos; consider lazy widget build / deferred `mpv.load` for the remaining ~1 s in Cut/Trim/Overlay — see [[panel-loading]]
@@ -89,5 +89,52 @@ metadata:
 - [x] Add `build.bat` at the repo root for the GUI (exe + installer; args `exe`, `nopip`) — see [[packaging]]
 - [x] Standalone Screen Recorder launcher (gui/recorder.py, onedir exe, red-dot icon, Desktop shortcut, build-recorder.bat) — see [[recorder-launcher]]
 - [ ] Recorder launcher: real recording test with a microphone (Start → Stop → MP4, kill-test recovery, close-while-recording prompt) and compare launch time with vfast.exe — see [[recorder-launcher]]
-- [ ] Rebuild the recorder exe (`build-recorder.bat noshortcut`, close the app first) so the console + About + mic colours ship in the Desktop shortcut's exe - see [[recorder-launcher]]
+- [ ] Rebuild the recorder exe (`build-recorder.bat noshortcut`, close the app first) so the console + About + mic colours + Mic boost/Normalize ship in the Desktop shortcut's exe - see [[recorder-launcher]]
+- [x] Diagnose "silent parts" in recording_2026-12-03_081634.mp4 (quiet webcam mic + driver gate, not code); add Mic boost + Normalize (recorder + panel); re-render the file as `_boost.mp4` - see [[screen-record]]
+- [x] Recorder: 3-clip live test done by the user - Normalize lifted noise ~30 dB on a -46 dB floor -> made default off + "experimental" - see [[screen-record]]
+- [ ] Optional: add a unit test for `build_audio_filter` (chains for off / gain only / normalize / both)
+- [ ] Recorder: decide Normalize's fate - remove it, or make it level-adaptive (measure the noise floor in the first ~2 s, or process after Stop) - see [[screen-record]]
+- [x] Fix frozen-exe arnndn: bundle `bin/models/rnnoise-general.rnnn` in vfast.spec + clear "model missing" log in core/audio.py - see [[packaging]]
+- [x] Denoise panel: Voice - Natural / Voice - Clean presets (core/voice_clean.py, RNNoise as look-ahead gate detector only), Auto boost, Manual mode kept - see [[denoise-voice-presets]]
+- [x] Denoise panel: analysis card (speech/noise bars, consonant-band status Good/Fair/Low/No speech, auto on video select, first 3 min of long files, module cache) + Pause-noise depth Light/Medium/Silent; 12 tests, headless screenshots
+- [ ] Denoise presets: user to LISTEN to Voice - Natural / Clean output from the rebuilt exe (no preset output has been judged by ear yet); retune the consonant thresholds (Good >= 11, Low < 9 dB, from only 3 files) on more recordings - see [[denoise-voice-presets]]
+- [ ] Denoise: Preview 10 s A/B (wireframe 3), batch mode (wireframe 4), "clean voice after Stop" in the recorder (wireframe 5) - see [[denoise-voice-presets]]
+- [ ] Delete the two outputs made from the wrong file (`D:\dosenberarti\arti-framework\recording_2026-11-25_150256_rnn{100,70}_gate.mp4`) once the user confirms
+- [ ] Commit the 2026-12-03 work (screen_record boost/normalize, recorder.py, vfast.spec model, core/audio.py, core/voice_clean.py, panels/denoise.py, tests) - user said not yet
 - [ ] Recorder launcher: optionally add it to the NSIS installer (copy files + Desktop/Start Menu shortcut) for new machines - see [[recorder-launcher]]
+- [x] Cut panel speed-up ranges PHASE 1: engine (`plan_segments`/`cut_speed_media`), spec v2, 2nd list + Speed/Audio controls, timeline fast layer, ▶ at speed - 143 tests, headless + screenshots - see [[cut-speed-ranges]]
+- [ ] Cut speed-up Phase 1: click-test with the real mouse + real mpv (add/drag/⏺ on the green list, ▶ at 3x, Spec Save/Load, switch video, Run Cut with remove + speed rows) and play the rendered file - UNCONFIRMED - see [[cut-speed-ranges]]
+- [x] Cut speed-up Phase 2: on-video status badge + Simulate result (mpv Lua `assets/mpv/vfast_ranges.lua`, one `vfast-state` message, 11 real-mpv tests, panel run + screenshots) - see [[cut-speed-ranges]]
+- [ ] Cut speed-up Phase 2: click-test badge + Simulate by hand (checkbox, scrub into a removed range while paused, play across removed/fast, ▶ row preview with Simulate on, vertical video); check seek stutter on a real long-GOP recording - UNCONFIRMED
+- [ ] Cut speed-up Phase 2: build the exe once and confirm the bundled Lua loads (`assets/mpv/vfast_ranges.lua` in vfast.spec datas; installer unchanged) - UNCONFIRMED
+- [ ] Cut speed-up: decide whether an untouched default Remove row (0-5 s) should stop counting as a range for Run/badge when there are no speed rows (today it counts: Run removes it, the badge flags it) - ask the user
+- [ ] Cut speed-up Phase 3: Auto-mark (core/autodetect.py, stdlib only) - see [[cut-speed-ranges]]
+- [ ] Cut speed-up Phase 4: split at source time (two lesson files from one render) - see [[cut-speed-ranges]]
+- [ ] Cut speed-up acceptance: run on D:\dosenberarti\arti-framework\record_261209\recording_2026-12-09_095347_cut.mp4 after phases 1-3 (boundary 33:25.333)
+- [ ] Cut speed-up: add a README feature row + VERSION bump when the feature ships (not done in phase 1)
+- [x] Voiceover phase 0: ask the user the plan's open questions (voice/model, API key set?, original audio, migration order, English labels) + read current ElevenLabs docs - see [[voiceover-panel]]
+- [x] Voiceover phase 1: core/voiceover.py (spec, slot, live budget + calibration, client with fake HTTP, cache, exact-duration mixer) + tests - see [[voiceover-panel]]
+- [x] Voiceover: first live ElevenLabs call (TTS-only key; /with-timestamps shape, request-id + character-cost, bad-key 400 / missing-permission 401 texts) - see [[voiceover-panel]]
+- [x] Voiceover phase 2: core/timeline_geom.py (viewport, ticks, hit-test, snap, lanes) + core/playhead.py poller + tests - see [[voiceover-panel]]
+- [x] Voiceover phase 3: widgets/timeline_view.py + CueTimeline (draw, playhead, select/seek, drag, zoom/pan, minimap); headless Tk tests + screenshots incl. 760x520 - see [[voiceover-panel]]
+- [x] Voiceover phase 4a: panels/voiceover.py (layout, editor + live budget, Treeview list, CueTimeline, capture, voice/model/speed, voices client `/v2/voices`, registry + 14-button sidebar) - see [[voiceover-panel]]
+- [x] Voiceover phase 4b: Generate changed (confirm, by cue id, calibration, Stop), Generate cue, Render, voice ID entry, preview prototype A vs B measured - see [[voiceover-panel]]
+- [x] Voiceover: synced preview option B (one concat-built FLAC track in mpv, swapped over IPC, Hear original = track switch) - see [[voiceover-panel]]
+- [x] Voiceover: Render command-line limit (~150 clips) fixed with a chunked voice-track builder shared with the preview - see [[voiceover-panel]]
+- [ ] Voiceover (deferred by the user 2026-12-17, noted only): Render encoder `aac` vs Windows `aac_mf` (~4x faster, 55-min render ~100 s -> ~25 s; not on Windows N; judge the sound first) - see [[voiceover-panel]]
+- [x] Voiceover: discuss voice sources (ElevenLabs / other TTS API / edge-tts / manual recording) - decided D23-D27, see [[voiceover-engines]]
+- [x] Voiceover engines: user answered Q1-Q6 (Q1-Q5 as proposed, Q6 = Mic ▾ of found devices) - see [[voiceover-engines]]
+- [x] Voiceover Recorded R1: core/vo_record.py + spec v2 (engine, takes) + engine-aware state/mix, 28 tests, suite 356 OK - see [[voiceover-engines]]
+- [x] Voiceover panel tests: "Exception in Tkinter callback" after teardown - `_on_tree_select` now catches TclError
+- [x] Voiceover Recorded R2: panel Source ▾, Mic/Clean/Gain, ⏺ Rec per cue, takes, Record next, R key, leftovers - see [[voiceover-engines]]
+- [ ] Voiceover: user decides the TTS route - ElevenLabs Free + premade voice (non-commercial) / paid plan (check library-voice API access first) / edge-tts E1-E3 / recording only - see [[voiceover-engines]]
+- [ ] Voiceover Recorded R3 (first test OK 2026-12-17: one real take recorded): remaining - USER test with the real mic (pick Mic, ⏺ Rec / R, countdown, picture, takes ◁ ▷ ▶ ✕, Record next, Render) and listen; tune `find_speech` / advice thresholds on real takes - see [[voiceover-engines]]
+- [ ] Voiceover edge-tts E1-E3 (Engine protocol, edge engine + packaging check, panel) after R3 - see [[voiceover-engines]]
+- [ ] Voiceover: ElevenLabs Free is non-commercial and cannot use library voices (Rangga) via API - choose a paid plan or another engine before a monetised video - see [[voiceover-engines]]
+- [ ] Voiceover: click-test Generate / Stop / Render / Enter voice ID with the real mouse and the real API (Rangga voice); LISTEN to the synced preview (▶ cue, play, seek) and the `_vo` result - see [[voiceover-panel]]
+- [ ] Voiceover (optional): give the ElevenLabs key Voices: Read + Models: Read so ↻ can list voices/models and the confirm shows the real cost multiplier
+- [ ] Voiceover: click-test the panel with the real mouse/keyboard (timeline drag/wheel next to real mpv, M, Ctrl+↑/↓, list clicks, ⏺, ▶ cue, Spec Save/Load) - latency and 500-cue drag cost already measured - see [[voiceover-panel]]
+- [ ] Voiceover phase 5: Cut render writes `<output>.cutmap.json` + `source_to_output` + cue suggestions + speed/cut lanes - see [[voiceover-panel]]
+- [ ] Voiceover phase 6: End at / Fill span anchors, fit chips, holds with ripple + re-encode - see [[voiceover-panel]]
+- [ ] Voiceover phase 7: migrate Trim, then Cut, then Overlay to the generic timeline via a facade (order to confirm) - see [[voiceover-panel]]
+- [ ] Add Audio: `-shortest` truncates the video when the new audio is shorter - raise with the user (separate small fix) - see [[voiceover-panel]]

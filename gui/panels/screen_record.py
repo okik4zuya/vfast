@@ -6,10 +6,15 @@ from typing import TYPE_CHECKING
 
 import customtkinter as ctk
 
-from core.screen_record import ScreenRecorder, list_microphones, recover_unfinished
+from core import settings
+from core.screen_record import GAIN_CHOICES_DB, ScreenRecorder, list_microphones, recover_unfinished
 
 if TYPE_CHECKING:
     from app import App
+
+
+def _gain_label(db: int) -> str:
+    return "Off" if db == 0 else f"+{db} dB"
 
 
 class ScreenRecordPanel(ctk.CTkFrame):
@@ -46,6 +51,18 @@ class ScreenRecordPanel(ctk.CTkFrame):
         ctk.CTkLabel(self, text="Microphone:").grid(row=1, column=0, padx=16, sticky="w")
         self.mic_menu = ctk.CTkOptionMenu(self, values=["(loading...)"])
         self.mic_menu.grid(row=1, column=1, padx=16, sticky="ew", pady=4)
+
+        ctk.CTkLabel(self, text="Mic boost:").grid(row=6, column=0, padx=16, sticky="w")
+        boost_frame = ctk.CTkFrame(self, fg_color="transparent")
+        boost_frame.grid(row=6, column=1, padx=16, pady=4, sticky="w")
+        saved_gain = settings.get("recorder_gain", 0)
+        self.gain_menu = ctk.CTkOptionMenu(boost_frame, values=[_gain_label(g) for g in GAIN_CHOICES_DB], width=100)
+        self.gain_menu.set(_gain_label(saved_gain if saved_gain in GAIN_CHOICES_DB else 0))
+        self.gain_menu.pack(side="left")
+        self.norm_chk = ctk.CTkCheckBox(boost_frame, text="Normalize (experimental)")
+        if settings.get("recorder_normalize", False):
+            self.norm_chk.select()
+        self.norm_chk.pack(side="left", padx=(14, 0))
 
         ctk.CTkLabel(self, text="Capture:").grid(row=2, column=0, padx=16, sticky="w")
         capture_frame = ctk.CTkFrame(self, fg_color="transparent")
@@ -104,8 +121,14 @@ class ScreenRecordPanel(ctk.CTkFrame):
         self._start_time = time.monotonic()
         self._tick()
 
-        threading.Thread(target=lambda: self.recorder.start(mic, output_path, log=self.app.log),
-                         daemon=True).start()
+        gain = next((g for g in GAIN_CHOICES_DB if _gain_label(g) == self.gain_menu.get()), 0)
+        norm = bool(self.norm_chk.get())
+        settings.set("recorder_gain", gain)
+        settings.set("recorder_normalize", norm)
+        threading.Thread(
+            target=lambda: self.recorder.start(mic, output_path, log=self.app.log,
+                                               gain_db=gain, normalize=norm),
+            daemon=True).start()
 
     def _stop(self):
         self.stop_btn.configure(state="disabled")

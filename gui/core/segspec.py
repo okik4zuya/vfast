@@ -3,16 +3,20 @@
 Times are kept as the strings the user sees (`00:01:02.500`), exactly like the entry fields, so a half-typed
 value is never lost or "corrected" behind the user's back; problems are reported by `validate_*` instead.
 
-    cut : {"version": 1, "ranges": [["start", "end"], ...], "source": {...}}      ranges to REMOVE
+    cut : {"version": 2, "ranges": [["start", "end"], ...], "fast": [["start", "end"], ...],
+           "fast_factor": "3", "fast_audio": "mute"|"keep", "source": {...}}
+          ranges = REMOVE, fast = speed-up (all on the SOURCE timeline); version 1 files (no fast keys) still load
     trim: {"version": 1, "start": "", "end": "", "bulk": [["start", "end"], ...], "source": {...}}
           start/end "" = the whole video (so the default follows whatever video is loaded)
 
 Generic machinery (files, switching, saves, explicit save/load) is core/sidecar.py.
 """
-from core.cut import parse_time
+from core.cut import FACTOR_MAX, FACTOR_MIN, merge_ranges, parse_ranges, parse_time, subtract_ranges
 from core.sidecar import SOURCE_KEYS, Issue, Schema, SpecSession, source_changed
 
-SPEC_VERSION = 1
+SPEC_VERSION = 1       # trim
+CUT_VERSION = 2        # cut: v2 added the speed-up keys; an older app must refuse it, not re-save it without them
+DEFAULT_FACTOR = "3"
 MAX_ROWS = 500
 
 
@@ -38,7 +42,19 @@ def _source(raw: dict):
 
 # ---- Cut --------------------------------------------------------------------------------------
 def default_cut() -> dict:
-    return {"version": SPEC_VERSION, "ranges": [], "source": None}
+    return {"version": CUT_VERSION, "ranges": [], "fast": [], "fast_factor": DEFAULT_FACTOR,
+            "fast_audio": "mute", "source": None}
+
+
+def _factor_text(raw, warnings: list[str]) -> str:
+    try:
+        if isinstance(raw, (str, int, float)) and not isinstance(raw, bool):
+            return f"{float(str(raw).strip().lower().rstrip('x')):g}"
+    except ValueError:
+        pass
+    if raw is not None:
+        warnings.append(f"faktor percepatan {raw!r} tidak valid, dipakai {DEFAULT_FACTOR}x")
+    return DEFAULT_FACTOR
 
 
 def sanitize_cut(raw) -> tuple[dict, list[str]]:
@@ -46,15 +62,25 @@ def sanitize_cut(raw) -> tuple[dict, list[str]]:
     if not isinstance(raw, dict):
         return spec, ["isi spec bukan objek, dipakai default"]
     spec["ranges"] = _pairs(raw.get("ranges"), "range", warnings)
+    spec["fast"] = _pairs(raw.get("fast"), "percepat", warnings)
+    spec["fast_factor"] = _factor_text(raw.get("fast_factor"), warnings)
+    audio = raw.get("fast_audio")
+    if audio in ("mute", "keep"):
+        spec["fast_audio"] = audio
+    elif audio is not None:
+        warnings.append(f"audio percepatan {audio!r} tidak dikenal, dipakai mute")
     spec["source"] = _source(raw)
     return spec, warnings
 
 
 def is_default_cut(spec: dict) -> bool:
-    return not spec.get("ranges")
+    return not (spec.get("ranges") or spec.get("fast")
+                or spec.get("fast_factor", DEFAULT_FACTOR) != DEFAULT_FACTOR
+                or spec.get("fast_audio", "mute") != "mute")
 
 
-CUT = Schema(suffix=".cut.json", version=SPEC_VERSION, editable=("ranges",), default=default_cut,
+CUT = Schema(suffix=".cut.json", version=CUT_VERSION,
+             editable=("ranges", "fast", "fast_factor", "fast_audio"), default=default_cut,
              sanitize=sanitize_cut, is_default=is_default_cut)
 
 
@@ -104,9 +130,43 @@ def _check_row(label: str, idx: int, start: str, end: str, duration: float) -> l
 
 def validate_cut(spec: dict, current: dict) -> list[Issue]:
     issues = source_changed(spec, current)
+    dur = current.get("duration") or 0.0
     for i, (s, e) in enumerate(spec.get("ranges") or []):
-        issues += _check_row("Range", i, s, e, current.get("duration") or 0.0)
+        issues += _check_row("Range", i, s, e, dur)
+    fast = spec.get("fast") or []
+    for i, (s, e) in enumerate(fast):
+        issues += _check_row("Percepat", i, s, e, dur)
+    issues += _fast_issues(spec, fast, dur)
     return issues
+
+
+def _fast_issues(spec: dict, fast, dur: float) -> list[Issue]:
+    out = []
+    try:
+        factor = float(spec.get("fast_factor") or DEFAULT_FACTOR)
+    except ValueError:
+        factor = 0.0
+    if fast and not FACTOR_MIN <= factor <= FACTOR_MAX:
+        out.append(Issue("bad_factor", f"Percepat: faktor {spec.get('fast_factor')}x di luar "
+                                       f"{FACTOR_MIN:g}-{FACTOR_MAX:g}x."))
+    remove = merge_ranges(parse_ranges(spec.get("ranges") or [], dur))
+    valid = []   # (start, end, row index) of rows that parse and are not backwards
+    for i, (s, e) in enumerate(fast):
+        got = parse_ranges([(s, e)], dur)
+        if got:
+            valid.append((got[0][0], got[0][1], i))
+    valid.sort()
+    reach = None
+    for s, e, i in valid:
+        if reach is not None and s < reach:
+            out.append(Issue("fast_overlap", f"Percepat {i + 1}: tumpang tindih dengan baris lain "
+                                             "(digabung saat render).", i))
+        reach = e if reach is None else max(reach, e)
+    for s, e, i in valid:
+        if not subtract_ranges([(s, e)], remove):
+            out.append(Issue("fast_inside_remove", f"Percepat {i + 1}: seluruhnya ada di dalam range "
+                                                   "yang dihapus, tidak berpengaruh.", i))
+    return out
 
 
 def validate_trim(spec: dict, current: dict) -> list[Issue]:

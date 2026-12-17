@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T1
   created: 2026-11-27 23:49
-  updated: 2026-11-28 00:08
+  updated: 2026-12-03 10:41
 ---
 
 # Screen Recorder launcher
@@ -24,6 +24,9 @@ User uses Screen Record constantly and vfast.exe (213 MB PyInstaller **onefile**
 - **About** (small "About" link, bottom right → Toplevel): name, version (reads `VERSION`; bundled via recorder.spec datas), description, GitHub link https://github.com/okik4zuya/vfast.
 - Screenshot-testing tip: grab the Toplevel by its `winfo_rootx/rooty` with `-topmost` set, otherwise PIL's ImageGrab captures the editor on top.
 
+## Mic boost row (2026-12-03)
+New row 3 "Mic boost": Off/+6/+12/+18/+24 dB combobox + "Normalize (experimental)" checkbox (default off since it failed live); other rows shifted down, window 460x465. Details, filter chain and measurements in [[screen-record]]. Smoke-tested headlessly (window builds, lock/unlock works); not in the built exe yet.
+
 ## Gotchas
 - Rebuild fails with `PermissionError ... python313.dll` while a recorder window is open (the DLL is locked): close the app first. Don't kill by process name (could hit a running vfast / a recording).
 - Writing Python via a bash heredoc turns `
@@ -37,3 +40,5 @@ Dev run: window up in 0.55 s. Built exe: window visible after 1.11 s on first ru
 ## Change log
 - 2026-11-27 23:49: Created. Built, shortcut made, startup timed; recording itself untested.
 - 2026-11-28 00:08: Added combobox colour fix, title reset, console with clickable result path, About page; last rebuild (About) pending because the exe was open.
+- 2026-12-03 09:19: Added Mic boost + Normalize row (see [[screen-record]]); exe rebuild pending.
+- 2026-12-03 10:41: Normalize now default off, labelled experimental.

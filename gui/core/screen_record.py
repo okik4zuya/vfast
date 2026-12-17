@@ -28,6 +28,35 @@ def list_microphones() -> list[str]:
 
 _REC_SUFFIX = ".rec.mkv"
 
+GAIN_CHOICES_DB = [0, 6, 12, 18, 24]
+
+
+def build_audio_filter(gain_db: float = 0, normalize: bool = False) -> str:
+    """ffmpeg -af chain for the mic: sync resample, optional normalization, optional gain.
+
+    Normalization = high-pass + adaptive denoise + noise gate + compressor + fixed makeup gain.
+    NOT dynaudnorm: tested on a real quiet-mic recording, it lifted the noise floor ~30 dB
+    between words (its `t` threshold did not prevent that). This chain raised speech ~24 dB
+    while the floor stayed at its original level (-60 dB). `gain_db` is added on top.
+    A limiter closes the chain so boosted peaks never clip.
+    """
+    chain = ["aresample=async=1:first_pts=0"]
+    makeup = 0
+    if normalize:
+        chain += [
+            "highpass=f=80",
+            "afftdn=nr=20:nf=-55:tn=1",
+            "agate=threshold=0.008:range=0.05:ratio=2:attack=10:release=300",
+            "acompressor=threshold=0.02:ratio=4:attack=20:release=300:makeup=4",
+        ]
+        makeup = 14
+    total = makeup + gain_db
+    if total:
+        chain.append(f"volume={total:g}dB")
+    if total or normalize:
+        chain.append("alimiter=limit=0.95")
+    return ",".join(chain)
+
 
 def remux_to_mp4(src: str, dst: str, log=print) -> bool:
     """Stream-copy a recording into MP4. Deletes src only if the remux succeeded."""
@@ -86,10 +115,13 @@ class ScreenRecorder:
     def running(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
-    def start(self, mic_name: str, output_path: str, log=print):
+    def start(self, mic_name: str, output_path: str, log=print,
+              gain_db: float = 0, normalize: bool = False):
         if self.running:
             return
         log("[ScreenRecord] Starting recording...")
+        if gain_db or normalize:
+            log(f"[ScreenRecord] Mic boost: {gain_db:+g} dB, normalize {'on' if normalize else 'off'}")
         self._output_path = output_path
         self._raw_path = os.path.splitext(output_path)[0] + _REC_SUFFIX
         # ffmpeg's stderr goes to a log next to the output so dropped frames /
@@ -110,7 +142,7 @@ class ScreenRecorder:
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
                 "-fps_mode", "cfr", "-r", "30",
                 "-c:a", "aac", "-b:a", "192k",
-                "-af", "aresample=async=1:first_pts=0",
+                "-af", build_audio_filter(gain_db, normalize),
                 "-pix_fmt", "yuv420p",
                 self._raw_path,
             ],

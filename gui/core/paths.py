@@ -29,5 +29,14 @@ def mpv_path() -> str:
     return os.path.join(get_bin_dir(), "mpv.exe")
 
 
+def mpv_script_path() -> str:
+    """Lua script run inside the embedded mpv (range badge + simulate). dev = repo assets/, frozen = bundled data."""
+    if getattr(sys, "frozen", False):
+        base = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+    else:
+        base = get_tool_dir()
+    return os.path.join(base, "assets", "mpv", "vfast_ranges.lua")
+
+
 def rnnoise_model_path() -> str:
     return os.path.join(get_bin_dir(), "models", "rnnoise-general.rnnn")

@@ -21,7 +21,7 @@ class ProjectState:
 
 _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
-_HEAVY_PANELS = ("cut", "trim", "overlay", "effects")  # embedded mpv: slow to build
+_HEAVY_PANELS = ("cut", "trim", "overlay", "effects", "voiceover")  # embedded mpv: slow to build
 
 _PANEL_CLASSES = {
     "merge": ("panels.merge", "MergePanel"),
@@ -34,6 +34,7 @@ _PANEL_CLASSES = {
     "cut": ("panels.cut", "CutPanel"),
     "overlay": ("panels.overlay", "OverlayPanel"),
     "effects": ("panels.effects", "EffectsPanel"),
+    "voiceover": ("panels.voiceover", "VoiceoverPanel"),
     "screen_record": ("panels.screen_record", "ScreenRecordPanel"),
     "download": ("panels.download", "DownloadPanel"),
     "about": ("panels.about", "AboutPanel"),

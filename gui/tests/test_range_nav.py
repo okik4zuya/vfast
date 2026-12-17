@@ -185,5 +185,111 @@ class Jumps(unittest.TestCase):
         self.assertFalse(p.tick())
 
 
+class SpeedPlayer(FakePlayer):
+    """Like FakePlayer but honours set_speed(): position advances 0.1 * speed per poll."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.speed, self.speeds = 1.0, []
+
+    def set_speed(self, x):
+        self.speed = x
+        self.speeds.append(x)
+
+    def tick(self):
+        pending = [j for j in self.jobs if j]
+        self.jobs = []
+        if not pending:
+            return False
+        if not self.paused:
+            self.pos = min(self.pos + 0.1 * self.speed, self.duration)
+        for job in pending:
+            job()
+        return True
+
+
+class SpeedPreview(unittest.TestCase):
+    def test_speed_row_plays_at_speed_and_restores_1x(self):
+        for factor in (1.5, 3, 8):
+            p = SpeedPlayer()
+            nav, _ = nav_for(p)
+            nav.preview("00:00:10", "00:00:16", speed=factor)
+            p.run()
+            self.assertEqual(p.speeds, [factor, 1.0])
+            self.assertEqual(p.speed, 1.0)
+            self.assertEqual(p.seeks[0], (10.0, False))
+            self.assertEqual(p.seeks[-1], (16.0, True))
+            self.assertEqual(len(p.seeks), 2)
+
+    def test_cancel_mid_preview_restores_speed(self):
+        p = SpeedPlayer()
+        nav, _ = nav_for(p)
+        nav.preview("00:00:10", "00:00:40", speed=4)
+        for _ in range(5):
+            p.tick()
+        self.assertEqual(p.speed, 4)
+        nav.stop()
+        self.assertEqual(p.speed, 1.0)
+
+    def test_scrub_during_speed_preview_restores_speed(self):
+        p = SpeedPlayer()
+        nav, _ = nav_for(p)
+        nav.preview("00:00:10", "00:00:40", speed=3)
+        p.tick()
+        nav.scrub(5.0)
+        self.assertEqual(p.speed, 1.0)
+
+    def test_plain_preview_never_touches_speed(self):
+        p = FakePlayer()   # has no set_speed at all
+        nav, _ = nav_for(p)
+        nav.preview("00:00:10", "00:00:12")
+        nav.preview("00:00:10", "00:00:30", join=True, lead=1.0, tail=1.0)
+        p.run()
+
+
+class PreviewEnd(unittest.TestCase):
+    def nav(self, p):
+        ends = []
+        nav = RangeNav(p, p.schedule, p.cancel, log=lambda *_: None, tag="T", on_preview_end=lambda: ends.append(1))
+        return nav, ends
+
+    def test_called_once_when_a_preview_finishes(self):
+        p = FakePlayer()
+        nav, ends = self.nav(p)
+        nav.preview("00:00:10", "00:00:12")
+        self.assertTrue(nav.previewing)
+        p.run()
+        self.assertEqual(ends, [1])
+        self.assertFalse(nav.previewing)
+
+    def test_called_when_cancelled_by_scrub_goto_or_stop(self):
+        for act in (lambda n: n.scrub(3.0), lambda n: n.goto(3.0), lambda n: n.stop()):
+            p = FakePlayer()
+            nav, ends = self.nav(p)
+            nav.preview("00:00:10", "00:00:50")
+            p.tick()
+            act(nav)
+            self.assertEqual(ends, [1])
+
+    def test_not_called_when_one_preview_replaces_another_or_when_idle(self):
+        p = FakePlayer()
+        nav, ends = self.nav(p)
+        nav.stop()
+        nav.goto(1.0)
+        self.assertEqual(ends, [])
+        nav.preview("00:00:10", "00:00:50")
+        nav.preview("00:00:20", "00:00:21")
+        self.assertEqual(ends, [])
+        p.run()
+        self.assertEqual(ends, [1])
+
+    def test_invalid_preview_never_starts(self):
+        p = FakePlayer()
+        nav, ends = self.nav(p)
+        nav.preview("00:00:20", "00:00:10")
+        self.assertFalse(nav.previewing)
+        self.assertEqual(ends, [])
+
+
 if __name__ == "__main__":
     unittest.main()

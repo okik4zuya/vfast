@@ -10,7 +10,9 @@ from typing import Callable, Optional
 
 import customtkinter as ctk
 
-from core.paths import mpv_path
+import json
+
+from core.paths import mpv_path, mpv_script_path
 from core.mpv_ipc import query_property, send_command
 
 _CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
@@ -50,6 +52,14 @@ class MpvEmbed(ctk.CTkFrame):
         self._scrub_lock = threading.Lock()
         self._scrub_pending: Optional[float] = None
         self._scrub_busy = False
+        self.log: Optional[Callable[[str], None]] = None   # owner may set: used once if the range script is missing/silent
+        self._rev = 0                       # range-state message counter (never reset: a stale worker must see it move)
+        self._payload: Optional[dict] = None
+        self._sim = False
+        self._warned = False
+        self._audio_want: Optional[tuple] = None   # (preview path | None, hear_original), newest wins
+        self._audio_rev = 0
+        self._audio_lock = threading.Lock()
 
         # Plain tk.Frame, not CTkFrame: CTkFrame draws rounded-corner canvas
         # art over children which can conflict with mpv's child HWND painting.
@@ -148,11 +158,13 @@ class MpvEmbed(ctk.CTkFrame):
         # "%N%" = the next N bytes are literal, so commas/colons/quotes in a filtergraph need no escaping.
         return f"lavfi=graph=%{len(graph.encode('utf-8'))}%{graph}"
 
-    def load(self, path: str, start: Optional[str] = None, vf: str = "", af: str = ""):
+    def load(self, path: str, start: Optional[str] = None, vf: str = "", af: str = "", mute: bool = False):
         """Tear down any running mpv and relaunch it embedded, on `path`. `vf`/`af` are libavfilter
         graphs applied from the first frame (so a freshly loaded video never flashes the previous
-        video's effects)."""
+        video's effects). `mute` starts it silent (Voiceover: the original audio is dropped, D22)."""
         self.stop()
+        self._payload, self._sim = None, False   # the new player knows nothing; the owner re-sends
+        self._audio_want = None
         self.update_idletasks()  # force geometry so winfo_id()/size are accurate
         self.pipe_name = rf"\\.\pipe\vfast-mpv-{os.getpid()}-{id(self)}-{int(time.time()*1000)}"
         wid = self.surface.winfo_id()
@@ -189,8 +201,15 @@ class MpvEmbed(ctk.CTkFrame):
             # normal child-window clipping.
             "--d3d11-flip=no",
         ]
+        script = mpv_script_path()
+        if os.path.isfile(script):
+            cmd.append(f"--script={script}")
+        else:
+            self._warn_once(f"range script missing ({script}): no status badge / simulate")
         if start:
             cmd.append(f"--start={start}")
+        if mute:
+            cmd.append("--mute=yes")
         if vf:
             cmd.append("--vf=" + self._lavfi_option(vf))
         if af:
@@ -281,6 +300,78 @@ class MpvEmbed(ctk.CTkFrame):
         for prop, graph in (("vf", vf), ("af", af)):
             value = [{"name": "lavfi", "params": {"graph": graph}}] if graph else []
             self.send_command_async(["set_property", prop, value])
+
+    def _warn_once(self, text: str):
+        if not self._warned and self.log:
+            self._warned = True
+            try:
+                self.log(f"[mpv] {text}")
+            except Exception:
+                pass
+
+    def set_ranges(self, payload: Optional[dict], sim: Optional[bool] = None):
+        """Give the player the plan (core.cut.ranges_payload) for the on-video badge and, with `sim`, the
+        'Simulate result' playback. None / no segs clears both. Sent as ONE ordered message and re-sent until
+        the script acknowledges it (it may not be loaded yet right after load())."""
+        self._payload = payload
+        if sim is not None:
+            self._sim = bool(sim)
+        self._push_state()
+
+    def set_simulate(self, on: bool):
+        self._sim = bool(on)
+        self._push_state()
+
+    def _push_state(self):
+        if not self.is_running() or not self.pipe_name:
+            return
+        self._rev += 1
+        rev, pipe_name, proc = self._rev, self.pipe_name, self.proc
+        state = dict(self._payload or {"segs": []})
+        state["rev"], state["sim"] = rev, self._sim
+        message = ["script-message", "vfast-state", json.dumps(state, separators=(",", ":"))]
+
+        def worker():
+            for _ in range(24):   # ~7 s: mpv may still be starting, or the script not loaded yet
+                if rev != self._rev or self.proc is not proc:
+                    return        # superseded by a newer state / player replaced
+                send_command(pipe_name, message)
+                if query_property(pipe_name, "user-data/vfast/rev", timeout=1.0) == rev:
+                    return
+                time.sleep(0.3)
+            if rev == self._rev and self.proc is proc and (state["segs"] or state["sim"]):
+                self._warn_once("range script did not respond: no status badge / simulate")
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def set_voiceover_audio(self, path: Optional[str], hear_original: bool):
+        """Voiceover preview: one external audio track (`path`, None = none) and which audio plays. Applied in a
+        worker, one at a time, always the NEWEST wish; retried for ~7 s while mpv is still starting."""
+        from core.voiceover import apply_player_audio
+        self._audio_want = (path, bool(hear_original))
+        self._audio_rev += 1
+        if not self.is_running() or not self.pipe_name:
+            return
+        rev, pipe_name, proc = self._audio_rev, self.pipe_name, self.proc
+
+        def worker():
+            with self._audio_lock:
+                for _ in range(24):
+                    if rev != self._audio_rev or self.proc is not proc:
+                        return            # a newer wish (its own worker applies it) / player replaced
+                    want = self._audio_want
+                    if want is None:
+                        return
+                    if apply_player_audio(lambda cmd: send_command(pipe_name, cmd),
+                                          lambda prop: query_property(pipe_name, prop, timeout=1.0), *want):
+                        return
+                    time.sleep(0.3)
+                self._warn_once("voiceover preview track could not be set")
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def set_mute(self, mute: bool):
+        self.send_command_async(["set_property", "mute", bool(mute)])
 
     def set_speed(self, speed: float):
         self.send_command_async(["set_property", "speed", float(speed)])

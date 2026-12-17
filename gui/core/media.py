@@ -106,6 +106,32 @@ def video_fps(path: str) -> str:
     return "30"
 
 
+def audio_params(path: str) -> tuple[int, str]:
+    """(sample rate, "mono"|"stereo") of the first audio stream; (44100, "stereo") if unknown.
+    More than 2 channels are reported as stereo (the cut graph downmixes to it)."""
+    try:
+        out = subprocess.check_output(
+            [
+                ffprobe_path(), "-v", "error",
+                "-select_streams", "a:0",
+                "-show_entries", "stream=sample_rate,channels",
+                "-of", "json",
+                path,
+            ],
+            creationflags=_CREATE_NO_WINDOW,
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        stream = (json.loads(out).get("streams") or [{}])[0]
+        rate = int(stream.get("sample_rate") or 0)
+        channels = int(stream.get("channels") or 0)
+        if rate > 0:
+            return rate, "mono" if channels == 1 else "stereo"
+    except (subprocess.CalledProcessError, OSError, ValueError, TypeError):
+        pass
+    return 44100, "stereo"
+
+
 def _list(folder: str, patterns, progress: Optional[Callable[[int, int], None]] = None) -> list[MediaFile]:
     paths = [p for pattern in patterns for p in glob.glob(os.path.join(folder, pattern))]
     done = 0

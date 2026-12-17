@@ -20,17 +20,20 @@ class SegmentRowList(ctk.CTkFrame):
                  default_range: Optional[Callable[[], tuple[str, str]]] = None,
                  on_capture: Optional[Callable[[int, bool], None]] = None,
                  on_goto: Optional[Callable[[int, bool, float, bool], None]] = None,
-                 on_preview: Optional[Callable[[int], None]] = None):
+                 on_preview: Optional[Callable[[int], None]] = None,
+                 add_label: str = "+ Add range", noun: str = "range"):
         """on_capture(idx, is_start): if given, a ⏺ button beside each of Start/End calls it
         (the owner fills that field from the player's current time).
         on_goto(idx, is_start, seconds, explicit): the reverse — a field holding a valid time was
         focused (explicit=False) or confirmed with Enter (explicit=True); the owner shows that time
         in the player.
+        add_label / noun: wording of the add button and of the delete confirmation.
         on_preview(idx): if given, a ▶ button left of Start calls it (the owner plays that range)."""
         super().__init__(parent, fg_color="transparent")
         self.on_capture = on_capture
         self.on_goto = on_goto
         self.on_preview = on_preview
+        self.noun = noun
         self.selectable = selectable
         self.on_change = on_change
         self.on_select = on_select
@@ -43,7 +46,7 @@ class SegmentRowList(ctk.CTkFrame):
         self.rows_frame.grid(row=0, column=0, sticky="ew")
         self.rows_frame.grid_columnconfigure(0, weight=1)
 
-        self.add_btn = ctk.CTkButton(self, text="+ Add range", command=lambda: self.add_row())
+        self.add_btn = ctk.CTkButton(self, text=add_label, command=lambda: self.add_row())
         self.add_btn.grid(row=1, column=0, pady=(6, 0), sticky="w")
 
     def add_row(self, start: str = "", end: str = ""):
@@ -117,8 +120,8 @@ class SegmentRowList(ctk.CTkFrame):
         entry = self.rows[idx]
         current = (entry["start"].get().strip(), entry["end"].get().strip())
         if current != tuple(v.strip() for v in entry["initial"]) and any(current):
-            if not confirm_delete("Delete range",
-                                  f"Delete range {idx + 1} ({current[0] or '?'} → {current[1] or '?'})?",
+            if not confirm_delete(f"Delete {self.noun}",
+                                  f"Delete {self.noun} {idx + 1} ({current[0] or '?'} → {current[1] or '?'})?",
                                   parent=self.winfo_toplevel()):
                 return
         self._delete(idx)
@@ -186,6 +189,15 @@ class SegmentRowList(ctk.CTkFrame):
                 )
         if self.on_select:
             self.on_select(idx)
+
+    def clear_selection(self):
+        """Nothing selected (another list took over): drop the selection border; on_select is not called."""
+        self.selected_index = None
+        for entry in self.rows:
+            if self.on_capture is not None:
+                entry["frame"].configure(border_width=0)
+            if "select_btn" in entry:
+                entry["select_btn"].configure(fg_color=ctk.ThemeManager.theme["CTkButton"]["fg_color"])
 
     def _notify_change(self):
         if self.on_change:

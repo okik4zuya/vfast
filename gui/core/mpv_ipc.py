@@ -30,9 +30,16 @@ def send_command(pipe_name: str, command: list, timeout: float = 1.5) -> Optiona
                 if not chunk:
                     break
                 buf += chunk
-                if b"\n" in buf:
-                    line, _, _ = buf.partition(b"\n")
-                    return json.loads(line.decode("utf-8"))
+                # mpv also broadcasts events (seek, playback-restart, ...) to every client: the reply is
+                # the first line that is not one.
+                while b"\n" in buf:
+                    line, _, buf = buf.partition(b"\n")
+                    if not line.strip():
+                        continue
+                    msg = json.loads(line.decode("utf-8"))
+                    if isinstance(msg, dict) and "event" in msg and "error" not in msg:
+                        continue
+                    return msg
             return None
     except (OSError, TimeoutError, ValueError):
         return None

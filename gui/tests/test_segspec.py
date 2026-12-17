@@ -125,6 +125,100 @@ class CutPersistence(Base):
         self.assertEqual(self.s.issues, [])
 
 
+class CutSpeedSpec(Base):
+    def test_default_and_v1_file_loads_with_defaults(self):
+        a = self.video("a.mp4")
+        write_json(self.sidecar(a), {"version": 1, "ranges": [["0:0:1", "0:0:2"]]})
+        self.s.switch_video(a)
+        self.assertEqual(self.s.spec["ranges"], [["0:0:1", "0:0:2"]])
+        self.assertEqual((self.s.spec["fast"], self.s.spec["fast_factor"], self.s.spec["fast_audio"]),
+                         ([], "3", "mute"))
+        self.assertEqual(self.s.warnings, [])
+
+    def test_v2_round_trips_and_is_written_as_v2(self):
+        a = self.video("a.mp4")
+        self.s.switch_video(a)
+        self.s.update(fast=[["00:00:30", "00:00:50"]], fast_factor="4", fast_audio="keep")
+        self.s.flush()
+        data = read_json(self.sidecar(a))
+        self.assertEqual(data["version"], 2)
+        self.s.switch_video(None)
+        self.s.switch_video(a)
+        self.assertEqual((self.s.spec["fast"], self.s.spec["fast_factor"], self.s.spec["fast_audio"]),
+                         ([["00:00:30", "00:00:50"]], "4", "keep"))
+
+    def test_old_app_refuses_v2_but_trim_stays_v1(self):
+        a = self.video("a.mp4")
+        write_json(self.sidecar(a), {"version": 2, "ranges": [], "fast": [["1", "2"]]})
+        spec, warns = sidecar.read_file(self.sidecar(a), segspec.Schema(
+            suffix=".cut.json", version=1, editable=("ranges",), default=lambda: {}, sanitize=lambda r: (r, []),
+            is_default=lambda s: True))   # what the previous app's CUT schema looked like
+        self.assertIsNone(spec)
+        self.assertIn("lebih baru", warns[0])
+        self.assertEqual(segspec.default_trim()["version"], 1)
+
+    def test_newer_than_v2_is_refused_not_overwritten(self):
+        a = self.video("a.mp4")
+        write_json(self.sidecar(a), {"version": 3, "ranges": [["1", "2"]]})
+        self.s.switch_video(a)
+        self.assertEqual(self.s.spec["ranges"], [])
+        self.assertTrue(os.path.exists(self.sidecar(a) + ".bak"))
+
+    def test_is_default_counts_fast_and_options(self):
+        d = segspec.default_cut()
+        self.assertTrue(segspec.is_default_cut(d))
+        self.assertFalse(segspec.is_default_cut({**d, "fast": [["1", "2"]]}))
+        self.assertFalse(segspec.is_default_cut({**d, "fast_factor": "4"}))
+        self.assertFalse(segspec.is_default_cut({**d, "fast_audio": "keep"}))
+
+    def test_only_fast_rows_still_write_a_file(self):
+        a = self.video("a.mp4")
+        self.s.switch_video(a)
+        self.s.update(fast=[["0:0:1", "0:0:9"]])
+        self.s.flush()
+        self.assertTrue(os.path.exists(self.sidecar(a)))
+        self.s.update(fast=[])
+        self.s.flush()
+        self.assertFalse(os.path.exists(self.sidecar(a)))
+
+    def test_sanitize_bad_values(self):
+        clean, warns = segspec.sanitize_cut({"fast": [["1", "2"], "x"], "fast_factor": "fast",
+                                             "fast_audio": "loud"})
+        self.assertEqual(clean["fast"], [["1", "2"]])
+        self.assertEqual((clean["fast_factor"], clean["fast_audio"]), ("3", "mute"))
+        self.assertEqual(len(warns), 3)
+        self.assertEqual(segspec.sanitize_cut({"fast_factor": "3x"})[0]["fast_factor"], "3")
+        self.assertEqual(segspec.sanitize_cut({"fast_factor": 2.5})[0]["fast_factor"], "2.5")
+
+    def test_write_file_keeps_fast_keys(self):
+        p = os.path.join(self.tmp.name, "x.cut.json")
+        spec = {**segspec.default_cut(), "fast": [["0:0:1", "0:0:2"]], "fast_factor": "6", "fast_audio": "keep"}
+        sidecar.write_file(p, spec, segspec.CUT)
+        got = read_json(p)
+        self.assertEqual((got["fast"], got["fast_factor"], got["fast_audio"]),
+                         ([["0:0:1", "0:0:2"]], "6", "keep"))
+
+    def test_validation(self):
+        a = self.video("a.mp4")
+        self.s.switch_video(a)
+        self.s.update(ranges=[["00:00:10", "00:00:20"]],
+                      fast=[["00:00:01", "00:00:05"], ["00:00:04", "00:00:08"],   # 0,1 overlap
+                            ["00:00:12", "00:00:18"],                              # inside remove
+                            ["zz", "00:00:02"], ["00:01:00", "00:01:10"], ["00:00:09", "00:00:03"]],
+                      fast_factor="12")
+        issues = self.s.apply_probe(self.s.generation, fp(duration=30.0))
+        got = sorted((i.kind, i.index) for i in issues)
+        self.assertEqual(got, [("bad_factor", -1), ("bad_range", 5), ("bad_time", 3),
+                               ("fast_inside_remove", 2), ("fast_overlap", 1),
+                               ("range_out_of_range", 4)])
+
+    def test_factor_only_checked_when_there_are_fast_rows(self):
+        a = self.video("a.mp4")
+        self.s.switch_video(a)
+        self.s.update(fast_factor="12")
+        self.assertEqual(self.s.apply_probe(self.s.generation, fp(duration=30.0)), [])
+
+
 class TrimPersistence(Base):
     session_cls = segspec.TrimSession
     suffix = ".trim.json"

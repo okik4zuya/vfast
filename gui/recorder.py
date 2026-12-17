@@ -15,7 +15,7 @@ import webbrowser
 from tkinter import filedialog, ttk
 
 from core import settings
-from core.screen_record import ScreenRecorder, list_microphones, recover_unfinished
+from core.screen_record import GAIN_CHOICES_DB, ScreenRecorder, list_microphones, recover_unfinished
 
 BG = "#1e1e1e"
 FG = "#e6e6e6"
@@ -44,6 +44,17 @@ def _version() -> str:
     return "?"
 
 
+def _gain_label(db: int) -> str:
+    return "Off" if db == 0 else f"+{db} dB"
+
+
+def _parse_gain(label: str) -> int:
+    for g in GAIN_CHOICES_DB:
+        if _gain_label(g) == label:
+            return g
+    return 0
+
+
 def _default_filename() -> str:
     return f"recording_{datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')}.mp4"
 
@@ -53,7 +64,7 @@ class RecorderApp(tk.Tk):
         super().__init__()
         self.title("vfast Screen Recorder")
         self.configure(bg=BG)
-        self.geometry("460x425")
+        self.geometry("460x465")
         self.resizable(False, False)
         try:
             self.iconbitmap(_resource_path("assets/icon/recorder-icon.ico"))
@@ -132,14 +143,28 @@ class RecorderApp(tk.Tk):
         self.name_entry = ttk.Entry(f, textvariable=self.name_var)
         self.name_entry.grid(row=2, column=1, columnspan=2, sticky="ew", pady=4, padx=(10, 0))
 
+        ttk.Label(f, text="Mic boost").grid(row=3, column=0, sticky="w", pady=4)
+        boost = tk.Frame(f, bg=BG)
+        boost.grid(row=3, column=1, columnspan=2, sticky="w", pady=4, padx=(10, 0))
+        saved_gain = settings.get("recorder_gain", 0)
+        self.gain_var = tk.StringVar(value=_gain_label(saved_gain if saved_gain in GAIN_CHOICES_DB else 0))
+        self.gain_box = ttk.Combobox(boost, textvariable=self.gain_var, state="readonly", width=8,
+                                     values=[_gain_label(g) for g in GAIN_CHOICES_DB])
+        self.gain_box.pack(side="left")
+        self.norm_var = tk.BooleanVar(value=bool(settings.get("recorder_normalize", False)))
+        self.norm_chk = tk.Checkbutton(boost, text="Normalize (experimental)", variable=self.norm_var, bg=BG, fg=FG,
+                                       selectcolor="#2b2b2b", activebackground=BG, activeforeground=FG,
+                                       disabledforeground=MUTED, highlightthickness=0, bd=0)
+        self.norm_chk.pack(side="left", padx=(14, 0))
+
         ttk.Label(f, text="Capture: full screen", foreground=MUTED).grid(
-            row=3, column=0, columnspan=3, sticky="w", pady=(2, 0))
+            row=4, column=0, columnspan=3, sticky="w", pady=(2, 0))
 
         self.status = tk.Label(f, text="Ready", bg=BG, fg=MUTED, font=("Segoe UI", 15, "bold"))
-        self.status.grid(row=4, column=0, columnspan=3, pady=(10, 6))
+        self.status.grid(row=5, column=0, columnspan=3, pady=(10, 6))
 
         btns = tk.Frame(f, bg=BG)
-        btns.grid(row=5, column=0, columnspan=3)
+        btns.grid(row=6, column=0, columnspan=3)
         self.start_btn = ttk.Button(btns, text="Start Recording", style="Start.TButton",
                                     width=16, command=self._start)
         self.start_btn.pack(side="left", padx=6)
@@ -151,11 +176,11 @@ class RecorderApp(tk.Tk):
         self.console = tk.Text(f, height=7, bg="#141414", fg=MUTED, relief="flat", wrap="word",
                                font=("Consolas", 9), state="disabled", padx=6, pady=4,
                                highlightthickness=1, highlightbackground="#333333")
-        self.console.grid(row=6, column=0, columnspan=3, sticky="nsew", pady=(10, 0))
-        f.rowconfigure(6, weight=1)
+        self.console.grid(row=7, column=0, columnspan=3, sticky="nsew", pady=(10, 0))
+        f.rowconfigure(7, weight=1)
 
         about = tk.Label(f, text="About", bg=BG, fg=MUTED, cursor="hand2", font=("Segoe UI", 9, "underline"))
-        about.grid(row=7, column=2, sticky="e", pady=(4, 0))
+        about.grid(row=8, column=2, sticky="e", pady=(4, 0))
         about.bind("<Button-1>", lambda _e: self._about())
         self.console.tag_configure("link", foreground="#4aa3ff", underline=True)
         self.console.tag_bind("link", "<Enter>", lambda _e: self.console.configure(cursor="hand2"))
@@ -278,7 +303,13 @@ class RecorderApp(tk.Tk):
         self.stop_btn.configure(state="normal")
         self._start_time = time.monotonic()
         self._tick()
-        threading.Thread(target=lambda: self.recorder.start(mic, out, log=self._log), daemon=True).start()
+        gain = _parse_gain(self.gain_var.get())
+        norm = bool(self.norm_var.get())
+        settings.set("recorder_gain", gain)
+        settings.set("recorder_normalize", norm)
+        threading.Thread(
+            target=lambda: self.recorder.start(mic, out, log=self._log, gain_db=gain, normalize=norm),
+            daemon=True).start()
 
     def _stop(self):
         self.stop_btn.configure(state="disabled")
@@ -310,6 +341,8 @@ class RecorderApp(tk.Tk):
         self.mic_box.configure(state="disabled" if locked else "readonly")
         self.name_entry.configure(state=state)
         self.browse_btn.configure(state=state)
+        self.gain_box.configure(state="disabled" if locked else "readonly")
+        self.norm_chk.configure(state=state)
 
     def _tick(self):
         if self._start_time is None:

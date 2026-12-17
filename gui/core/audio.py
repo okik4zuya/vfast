@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 
@@ -68,6 +69,10 @@ def denoise_audio(video_path: str, output_path: str, method: str,
     if method == "anlmdn":
         filters.append(f"anlmdn=s={strength / 1000:.4f}")
     elif method == "arnndn":
+        if not os.path.isfile(rnnoise_model_path()):
+            log(f"[Denoise] RNNoise model not found: {rnnoise_model_path()} "
+                "(this build was packaged without it; use another method or rebuild).")
+            return False
         # ffmpeg's filter-option parser treats ':' as a key=value separator, so the
         # Windows drive-letter colon in the model path must be escaped; forward
         # slashes avoid needing to also escape backslashes.
