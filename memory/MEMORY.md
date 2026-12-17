@@ -5,14 +5,14 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-17 11:51
+  updated: 2026-12-17 12:18
 ---
 
 # vfast — Memory Index
 
 - [repo-overview.md](memories/repo-overview.md) — what vfast is, subproject layout, known issues
 - [gui-rewrite.md](memories/gui-rewrite.md) — customtkinter GUI in gui/: architecture, verified vs. not, Download panel history, Denoise arnndn
-- [cut-panel-mpv-embed.md](memories/cut-panel-mpv-embed.md) — Cut panel embedded mpv preview: architecture, IPC transport controls, open items — own change log has full session history
+- [cut-panel-mpv-embed.md](memories/cut-panel-mpv-embed.md) — Cut panel embedded mpv preview: architecture, IPC transport controls, mouse fix (WS_DISABLED window), open items — own change log has full session history
 - [app-icon.md](memories/app-icon.md) — locked app icon SVG design + Pillow-based PNG/ICO generator (now wired in, see [[packaging]])
 - [packaging.md](memories/packaging.md) — PyInstaller + NSIS build pipeline, verified end-to-end incl. yt-dlp frozen-mode fix
 - [overlay-engine.md](memories/overlay-engine.md) — ffmpeg overlay/sensor engine (core/overlay.py): API, spec, tested results, plan for the GUI Overlay panel (step 2)
@@ -31,6 +31,7 @@ metadata:
 
 ## Change log
 
+- 2026-12-17 12:18: [[cut-panel-mpv-embed]] line mentions the mouse fix.
 - 2026-12-17 11:51: [[voiceover-engines]] line: Recorded built.
 - 2026-12-17 10:57: Added [[voiceover-engines]].
 - 2026-12-17 10:05: [[voiceover-panel]] line mentions the as-built architecture.

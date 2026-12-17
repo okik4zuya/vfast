@@ -5,26 +5,26 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-17 11:51
+  updated: 2026-12-17 12:18
 ---
 
 # vfast — Status
 
 ## Current state
 
-**2026-12-17 11:51. HEAD bbb1ef5, gui/VERSION 0.1.2, all work UNCOMMITTED (user: don't commit yet).**
-- Voiceover: phases 0-4 of 7 DONE (ElevenLabs) - [[voiceover-panel]]. Voice sources D23-D27: ElevenLabs + **Recorded**
-  + edge-tts. **Recorded R1 + R2 DONE** (spec v2 + takes, core/vo_record.py, panel Source / Mic / ⏺ Rec / takes;
-  suite 366 OK); the user recorded a real take successfully. ElevenLabs fails on Free with Rangga (Voice Library voice:
-  no API on Free; premade worked). **Next: the user picks the TTS route** (premade on Free / paid / edge-tts E1-E3 /
-  recording only); remaining R3 click-tests - [[voiceover-engines]].
+**2026-12-17 12:18. HEAD ce7bc77 (voiceover panel committed), gui/VERSION 0.1.2. Uncommitted: embedded-mpv mouse fix.**
+- Embedded mpv mouse input FIXED: mpv creates its --wid window WS_DISABLED, so clicks never reached it; MpvEmbed now
+  enables it, click video = play/pause (YouTube-style), OSC buttons/seekbar clickable, Tk keeps keyboard focus via IPC
+  `vfast-click`. Real-click tested on a test window + 3 real-mpv tests, suite 369 OK. **Next: user restarts vfast and
+  tries it in the app, then commit** - [[cut-panel-mpv-embed]].
+- Voiceover: phases 0-4 of 7 + Recorded R1/R2 done; user picks the TTS route; R3 click-tests - [[voiceover-engines]].
 - Cut speed-up ranges: Phases 1-2 of 4 done, not click-tested; Phase 3 waits for the user - [[cut-speed-ranges]].
-- Denoise presets: user still has to listen - [[denoise-voice-presets]] (matters for Recorded's Clean option).
-- Rust rewrite assessed: not worth it; onedir build offered, awaiting the user - [[packaging]].
-- Open: click-tests, installer rebuild, commit - [[todo-list]].
+- Denoise presets: user still has to listen - [[denoise-voice-presets]].
+- Open: click-tests, installer rebuild - [[todo-list]].
 
 ## Archive
 
+- 2026-12-17 12:18: session end - embedded mpv mouse input fixed (WS_DISABLED window enabled, click-to-pause, OSC clickable, focus via IPC) - [[cut-panel-mpv-embed]].
 - 2026-12-17 11:51: session end - voice sources decided (D23-D27), Recorded engine R1+R2 built, first real take OK, ElevenLabs Free/library-voice limit confirmed - [[voiceover-engines]].
 - 2026-12-17 11:35: Recorded engine R2 (panel) built and tested - [[voiceover-engines]].
 - 2026-12-17 11:23: Recorded engine R1 (core only) built and tested - [[voiceover-engines]].

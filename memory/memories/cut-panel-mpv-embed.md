@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-12 07:47
-  updated: 2026-10-14 15:57
+  updated: 2026-12-17 12:18
 ---
 
 # Cut panel: embedded mpv preview
@@ -265,6 +265,24 @@ and `osc-title=` (blank) to the `--script-opts=` list. Verified via the same rea
 screenshot technique: both labels gone, only the time/percentage OSD (from the pre-existing
 `--osd-level=3`) and the seekbar remain.
 
+## Mouse input: mpv's --wid window is created DISABLED (2026-12-17)
+
+Root cause of "the video and the OSC can't be clicked": mpv (v0.41) creates its embedded window with
+`WS_DISABLED` (style 0x58000000), so Windows hit-testing skips it and every click lands on the Tk frame
+behind it (checked with `WindowFromPoint` / `IsWindowEnabled` in a ctypes probe). No mpv option changes
+this (`input-cursor`, `input-vo-keyboard` are already yes). **Fix (`widgets/mpv_embed.py`):**
+`_keep_mouse_enabled` calls `EnableWindow(hwnd, True)` once the child exists and re-checks every 1 s.
+Plus `MOUSE_ARGS`: `keybind MBTN_LEFT "cycle pause; script-message vfast-click"` (YouTube-style click),
+`MBTN_LEFT_DBL ignore` (no fullscreen), `--window-dragging=no`. The OSC's forced bindings win over the
+bar, so play/seekbar/volume buttons work. Keyboard stays with Tk: a persistent IPC reader
+(`core.mpv_ipc.listen_client_messages`) gets `vfast-click` and calls `surface.focus_set()`, so space/arrows
+and panel keys (Voiceover R/M) keep working. The old `SetFocus`/`AttachThreadInput` code was removed.
+Verified: real mouse clicks on a test window with the real `MpvEmbed` (toggle, focus moves Entry → surface,
+real space key, OSC play, seekbar → 50 %, also after reload); `tests/test_mpv_input.py` (3, real mpv);
+suite 369 OK. **Test trap:** clicks sent while the Tk thread sleeps never arrive — the child window shares
+the parent's input queue, so drive clicks from a worker thread while mainloop runs.
+Side effect: the mouse wheel over the video now goes to mpv (volume), not to Tk. Not yet tried by the user in the app.
+
 ## Open / unresolved — READ THIS FIRST NEXT SESSION
 
 - **Session 11's scrollable left pane and Start/End controls are unconfirmed by the user** — check
@@ -298,3 +316,5 @@ screenshot technique: both labels gone, only the time/percentage OSD (from the p
 - 2026-10-14 15:20: Replaced the left-pane Set Start/Set End buttons with a ⏺ button beside each Start/End entry in the range rows (same pattern as the Overlay panel). `SegmentRowList` got an optional `on_capture(idx, is_start)`; when set, rows are compact (entries 92px, ✕ instead of Delete, no Select button, focusing a field selects the row, selected row gets a blue border). Cut's pane widths now 400/345 and transport buttons 48px. Trim's use of SegmentRowList is unchanged. Headless-verified only.
 - 2026-10-14 15:26: Row delete is now a ghost ✕ (new `widgets/delete_control.py`: `make_delete_button`, `confirm_delete`) at the far right of each range row, red only on hover, with a native Yes/No dialog (default No). Rows still at their creation values (or empty) delete without a dialog. Same in Overlay (`OverlayPanel.request_delete`) and Trim (shared `SegmentRowList`). Headless-verified with mocked dialog; real dialog click UNCONFIRMED.
 - 2026-10-14 15:57: The Cut left pane (video dropdown, MpvEmbed, transport buttons, hint) is no longer built in `panels/cut.py` — it moved to the shared `widgets/video_pane.py` (`VideoPane`), also used by Trim and Overlay. `CutPanel` still exposes `self.video_menu` / `self.mpv_embed` from it. Docstring in `cut.py` about the left pane layout still applies, now to `VideoPane`. Trim got the same layout ([[trim-panel-redesign]]).
+- 2026-12-17 12:11: Mouse input fixed — mpv window created WS_DISABLED, now enabled; click-to-pause, OSC clickable, focus via IPC `vfast-click` (section above).
+- 2026-12-17 12:18: Session end; fix awaits the user's in-app try and a commit.

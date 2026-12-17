@@ -1,6 +1,6 @@
 import json
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 
 def _open_pipe(pipe_name: str, deadline: float):
@@ -43,6 +43,33 @@ def send_command(pipe_name: str, command: list, timeout: float = 1.5) -> Optiona
             return None
     except (OSError, TimeoutError, ValueError):
         return None
+
+
+def listen_client_messages(pipe_name: str, on_message: Callable[[list], None],
+                           connect_timeout: float = 10.0) -> None:
+    """Stay connected to mpv's IPC pipe and call on_message(args) for every `script-message`
+    (mpv broadcasts them to all IPC clients as "client-message" events). Blocks until mpv exits and
+    the pipe closes, so run it in a daemon thread. on_message runs on that thread."""
+    try:
+        with _open_pipe(pipe_name, time.monotonic() + connect_timeout) as pipe:
+            buf = b""
+            while True:
+                chunk = pipe.read(4096)
+                if not chunk:
+                    return
+                buf += chunk
+                while b"\n" in buf:
+                    line, _, buf = buf.partition(b"\n")
+                    if not line.strip():
+                        continue
+                    try:
+                        msg = json.loads(line.decode("utf-8"))
+                    except ValueError:
+                        continue
+                    if isinstance(msg, dict) and msg.get("event") == "client-message":
+                        on_message(list(msg.get("args") or []))
+    except (OSError, TimeoutError):
+        return
 
 
 def query_property(pipe_name: str, prop: str, timeout: float = 1.5) -> Optional[float]:

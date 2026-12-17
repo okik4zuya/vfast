@@ -13,19 +13,27 @@ import customtkinter as ctk
 import json
 
 from core.paths import mpv_path, mpv_script_path
-from core.mpv_ipc import query_property, send_command
+from core.mpv_ipc import listen_client_messages, query_property, send_command
 
 _CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 _ASPECT = 9 / 16
 
+# Mouse (mpv gets it once MpvEmbed._keep_mouse_enabled enables its window): click the video to
+# play/pause like YouTube, and tell the host so it can take keyboard focus. Double-click would go
+# fullscreen, which makes no sense for an embedded preview; window-dragging would try to move the
+# child window on a left-drag. The OSC's own buttons/seekbar keep working: its bindings are forced
+# and only active while the mouse is over the bar, so they win there.
+CLICK_MESSAGE = "vfast-click"
+MOUSE_ARGS = [
+    f'--input-commands-append=keybind MBTN_LEFT "cycle pause; script-message {CLICK_MESSAGE}"',
+    "--input-commands-append=keybind MBTN_LEFT_DBL ignore",
+    "--window-dragging=no",
+]
+
 
 def _find_mpv_child_hwnd(parent_hwnd: int) -> Optional[int]:
-    """mpv reparents its own window to be a direct child of the HWND we pass
-    via --wid — find that child so we can hand it real Win32 keyboard focus.
-    Windows never moves keyboard focus to a child window just because the
-    mouse is over it (only mouse messages route by hit-testing); something
-    has to call SetFocus() explicitly, which is the host's job here since
-    the embedded window has no title bar/border to click for activation."""
+    """mpv creates its video window as a direct child of the HWND we pass via --wid; return it
+    (None until mpv has created it)."""
     if sys.platform != "win32":
         return None
     found = []
@@ -65,15 +73,11 @@ class MpvEmbed(ctk.CTkFrame):
         # art over children which can conflict with mpv's child HWND painting.
         self.surface = tk.Frame(self, bg="black", highlightthickness=0)
         self.surface.place(relx=0, rely=0, relwidth=1, relheight=1)  # re-placed by _refit when capped
-        self.surface.bind("<Button-1>", self._focus_mpv)
+        self.surface.bind("<Button-1>", self._focus_surface)
 
         # Keybindings live on our own Tk surface, not on mpv's embedded HWND —
-        # Tk keyboard focus is same-process and always works via focus_set(),
-        # unlike the cross-process OS focus _focus_mpv() attempts below (which
-        # has never been confirmed to actually work). Keys are translated into
-        # the same IPC calls the transport buttons use, so they're just as
-        # reliable as those buttons regardless of whether mpv itself ever gets
-        # real OS keyboard focus.
+        # Tk keeps keyboard focus (see _focus_surface); keys are translated into
+        # the same IPC calls the transport buttons use.
         self.surface.bind("<space>", self._on_key_toggle_pause)
         self.surface.bind("<Left>", lambda e: self._on_key_seek(-5))
         self.surface.bind("<Right>", lambda e: self._on_key_seek(5))
@@ -86,35 +90,42 @@ class MpvEmbed(ctk.CTkFrame):
         self.bind("<Configure>", self._on_configure)
         self.bind("<Destroy>", self._on_destroy)
 
-    def _focus_mpv(self, event=None):
-        """Give the embedded mpv window real OS keyboard focus so its own
-        keybindings (space to pause, arrows to seek, etc.) work. Without
-        this, clicking the video only ever reaches Tk's surface frame —
-        mpv's child HWND never becomes the focused window.
+    def _focus_surface(self, event=None):
+        """Tk keyboard focus on our surface, so the key bindings above (space, arrows) drive mpv.
+        Keyboard focus is never handed to mpv's own window: Tk keeps it, which also keeps panel-wide
+        keys (Voiceover's R/M, Ctrl+B) working after the video is clicked."""
+        try:
+            self.surface.focus_set()
+        except tk.TclError:
+            pass
 
-        A plain cross-process SetFocus() typically fails silently: Win32
-        keeps a separate input queue per thread, and mpv's embedded window
-        belongs to mpv's own process/thread, not ours. AttachThreadInput
-        merges the two threads' input queues for the duration of the call
-        so SetFocus actually takes effect, then detaches again."""
-        self.surface.focus_set()  # Tk-level focus for our own key bindings above
-        if not self.is_running():
+    def _keep_mouse_enabled(self, proc):
+        """mpv creates its embedded (--wid) window DISABLED (WS_DISABLED), so Windows hit-testing
+        skips it and every click/hover lands on our Tk frame behind it: the video and the OSC
+        (seekbar, play, volume...) never see the mouse. Enabling it hands the mouse to mpv. Checked
+        every second while this mpv runs, in case mpv recreates or re-disables its window.
+        Keyboard is unaffected: enabling a window does not give it focus."""
+        if proc is not self.proc or not self.is_running():
             return
         hwnd = _find_mpv_child_hwnd(self.surface.winfo_id())
-        if not hwnd:
-            return
-        user32 = ctypes.windll.user32
-        kernel32 = ctypes.windll.kernel32
-        target_tid = user32.GetWindowThreadProcessId(hwnd, None)
-        current_tid = kernel32.GetCurrentThreadId()
-        attached = False
-        if target_tid and target_tid != current_tid:
-            attached = bool(user32.AttachThreadInput(current_tid, target_tid, True))
+        if hwnd and not ctypes.windll.user32.IsWindowEnabled(hwnd):
+            ctypes.windll.user32.EnableWindow(hwnd, True)
         try:
-            user32.SetFocus(hwnd)
-        finally:
-            if attached:
-                user32.AttachThreadInput(current_tid, target_tid, False)
+            self.after(300 if not hwnd else 1000, self._keep_mouse_enabled, proc)
+        except tk.TclError:
+            pass
+
+    def _listen(self, pipe_name: str):
+        """IPC event thread for this mpv: a click on the video sends `script-message vfast-click`
+        (see the MBTN_LEFT binding in load); move Tk focus to the surface then, as clicking our own
+        surface did before mpv took the mouse."""
+        def on_message(args):
+            if args[:1] == [CLICK_MESSAGE] and pipe_name == self.pipe_name:
+                try:
+                    self.after(0, self._focus_surface)
+                except (tk.TclError, RuntimeError):
+                    pass
+        listen_client_messages(pipe_name, on_message)
 
     def set_aspect(self, width: int, height: int):
         """Set the preview's aspect ratio from the actual video's dimensions
@@ -172,10 +183,8 @@ class MpvEmbed(ctk.CTkFrame):
             mpv_path(), path,
             f"--wid={wid}",
             "--osd-fractions", "--osd-level=3",
-            # Native OSC seekbar: mouse events route directly to mpv's own
-            # child HWND (Win32 hit-tests by screen position, not OS focus),
-            # so click-drag scrubbing works even though keyboard focus
-            # forwarding to this window never did (see _focus_mpv above).
+            # Native OSC (seekbar, play, volume...): mouse events reach mpv's own
+            # child HWND only once _keep_mouse_enabled has enabled it.
             # "always" instead of the "auto" default (hide after mouse-idle)
             # so the bar stays discoverable in a small embedded preview.
             # osc-visibility is a script-opt of the osc.lua script, not a
@@ -195,6 +204,7 @@ class MpvEmbed(ctk.CTkFrame):
             f"--input-ipc-server={self.pipe_name}",
             "--keep-open=yes",
             "--border=no",
+            *MOUSE_ARGS,
             # Flip-model D3D11 presentation isn't clipped to the parent HWND
             # on Windows, so the embedded video floats outside the panel's
             # bounds instead of tracking it. BitBlt presentation respects
@@ -218,7 +228,8 @@ class MpvEmbed(ctk.CTkFrame):
             cmd, creationflags=_CREATE_NO_WINDOW,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )  # let OSError propagate to caller
-        self.after(300, self._focus_mpv)  # give mpv time to create+reparent its window
+        threading.Thread(target=self._listen, args=(self.pipe_name,), daemon=True).start()
+        self.after(150, self._keep_mouse_enabled, self.proc)  # polls until mpv has created its window
 
     def is_running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None

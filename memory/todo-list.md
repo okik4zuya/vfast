@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-17 11:51
+  updated: 2026-12-17 12:18
 ---
 
 # vfast — To-Do
@@ -100,7 +100,7 @@ metadata:
 - [ ] Denoise presets: user to LISTEN to Voice - Natural / Clean output from the rebuilt exe (no preset output has been judged by ear yet); retune the consonant thresholds (Good >= 11, Low < 9 dB, from only 3 files) on more recordings - see [[denoise-voice-presets]]
 - [ ] Denoise: Preview 10 s A/B (wireframe 3), batch mode (wireframe 4), "clean voice after Stop" in the recorder (wireframe 5) - see [[denoise-voice-presets]]
 - [ ] Delete the two outputs made from the wrong file (`D:\dosenberarti\arti-framework\recording_2026-11-25_150256_rnn{100,70}_gate.mp4`) once the user confirms
-- [ ] Commit the 2026-12-03 work (screen_record boost/normalize, recorder.py, vfast.spec model, core/audio.py, core/voice_clean.py, panels/denoise.py, tests) - user said not yet
+- [x] Commit the 2026-12-03 work (screen_record boost/normalize, recorder.py, vfast.spec model, core/audio.py, core/voice_clean.py, panels/denoise.py, tests) - tree was clean at HEAD ce7bc77 on 2026-12-17
 - [ ] Recorder launcher: optionally add it to the NSIS installer (copy files + Desktop/Start Menu shortcut) for new machines - see [[recorder-launcher]]
 - [x] Cut panel speed-up ranges PHASE 1: engine (`plan_segments`/`cut_speed_media`), spec v2, 2nd list + Speed/Audio controls, timeline fast layer, ▶ at speed - 143 tests, headless + screenshots - see [[cut-speed-ranges]]
 - [ ] Cut speed-up Phase 1: click-test with the real mouse + real mpv (add/drag/⏺ on the green list, ▶ at 3x, Spec Save/Load, switch video, Run Cut with remove + speed rows) and play the rendered file - UNCONFIRMED - see [[cut-speed-ranges]]
@@ -137,4 +137,7 @@ metadata:
 - [ ] Voiceover phase 5: Cut render writes `<output>.cutmap.json` + `source_to_output` + cue suggestions + speed/cut lanes - see [[voiceover-panel]]
 - [ ] Voiceover phase 6: End at / Fill span anchors, fit chips, holds with ripple + re-encode - see [[voiceover-panel]]
 - [ ] Voiceover phase 7: migrate Trim, then Cut, then Overlay to the generic timeline via a facade (order to confirm) - see [[voiceover-panel]]
+- [x] gui/: embedded mpv mouse input — mpv's --wid window was WS_DISABLED; now enabled, click video = play/pause, OSC buttons/seekbar clickable, Tk keeps keyboard focus; real-click + 3 real-mpv tests - see [[cut-panel-mpv-embed]]
+- [ ] Commit the embedded-mpv mouse fix (mpv_embed.py, mpv_ipc.py, tests/test_mpv_input.py) after the user tries it
+- [ ] gui/: user to try click-to-pause + OSC buttons in the real app (restart vfast first) on Cut/Trim/Overlay/Effects/Voiceover - see [[cut-panel-mpv-embed]]
 - [ ] Add Audio: `-shortest` truncates the video when the new audio is shorter - raise with the user (separate small fix) - see [[voiceover-panel]]
