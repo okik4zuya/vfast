@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-23 12:34
+  updated: 2026-12-23 13:12
 ---
 
 # vfast — Memory Index
@@ -29,10 +29,11 @@ metadata:
 - [voiceover-panel.md](memories/voiceover-panel.md) — ElevenLabs Voiceover panel: phases 1-4 done (Generate/Render, synced preview B, live API facts, as-built architecture); decisions + phases
 - [voiceover-engines.md](memories/voiceover-engines.md) — voice sources compared (sourced 2026-12-17); ElevenLabs + Recorded + edge-tts; Recorded R1+R2 built, E1-E3 planned
 - [timeline-migration.md](memories/timeline-migration.md) — Trim/Cut/Overlay onto the new timeline: plan, shared interactions, phases 1-3 (Trim, Cut) done; pending render-merge idea
-- [vfast-editor.md](memories/vfast-editor.md) — vfast Editor, separate one-timeline app: phase 1 engine built, handoff + rules for phases 2-5, plan
+- [vfast-editor.md](memories/vfast-editor.md) — vfast Editor, separate one-timeline app: phases 1-2 built (engine, window), handoff + rules for phases 3-5, plan
 
 ## Change log
 
+- 2026-12-23 13:12: [[vfast-editor]] line: phase 2 built.
 - 2026-12-23 12:34: [[vfast-editor]] line: phase 1 built; long lines shortened.
 - 2026-12-23 11:56: Added [[vfast-editor]] (plan only).
 - 2026-12-23 05:34: [[timeline-migration]] line: phase 2 done.

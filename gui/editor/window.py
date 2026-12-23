@@ -1,0 +1,178 @@
+"""The window: start screen or one open video, and the keys."""
+import os
+import queue
+import sys
+import threading
+from tkinter import filedialog
+
+import customtkinter as ctk
+
+from core.edit_render import RenderError, probe
+from core.paths import ffmpeg_path, ffprobe_path, mpv_path
+from editor import recent, theme
+from editor.edit_timeline import focus_is_text
+from editor.inspector.project import ShortcutsPage
+from editor.model import EditModel
+from editor.start_screen import StartScreen
+from editor.workspace import Workspace
+
+TITLE = "vfast Editor"
+VIDEOS = [("Videos", "*.mp4 *.mkv *.mov *.m4v *.webm *.avi"), ("All files", "*.*")]
+MIN_W, MIN_H = 760, 520
+
+
+def _icon() -> str:
+    base = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return os.path.join(base, "assets", "icon", "app-icon.ico")
+
+
+class EditorWindow(ctk.CTk):
+    def __init__(self):
+        super().__init__(fg_color=theme.BG)
+        self.title(TITLE)
+        k = self._get_window_scaling()
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w, h = max(min(1240, int(sw / k) - 60), MIN_W), max(min(820, int(sh / k) - 110), MIN_H)      # title and task bar stay visible
+        self.geometry(f"{w}x{h}+{max((sw - int(w * k)) // 2, 0)}+{max((sh - int(h * k)) // 2 - 40, 0)}")
+        self.minsize(MIN_W, MIN_H)
+        try:
+            self.iconbitmap(_icon())
+        except Exception:
+            pass
+        self._calls: queue.Queue = queue.Queue()
+        self.start: StartScreen | None = None
+        self.ws: Workspace | None = None
+        self._opening = 0
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+        self._bind_keys()
+        self._poll_job = self.after(30, self._run_calls)
+        self.show_start()
+
+    # ---- calls from other threads -----------------------------------------------------------------------------
+    def post(self, fn):
+        self._calls.put(fn)
+
+    def _run_calls(self):
+        try:
+            while True:
+                self._calls.get_nowait()()
+        except queue.Empty:
+            pass
+        finally:
+            self._poll_job = self.after(30, self._run_calls)
+
+    # ---- screens --------------------------------------------------------------------------------------------------
+    def show_start(self, problem: str = ""):
+        missing = [os.path.basename(p) for p in (ffmpeg_path(), ffprobe_path(), mpv_path()) if not os.path.isfile(p)]
+        if missing:
+            problem = f"Missing in the bin folder: {', '.join(missing)}. The editor cannot work without them."
+        self.start = StartScreen(self, self.browse, self.open_video, problem, can_open=not missing)
+        self.start.pack(fill="both", expand=True)
+
+    def browse(self):
+        path = filedialog.askopenfilename(parent=self, title="Open a video", initialdir=recent.folder(), filetypes=VIDEOS)
+        if path:
+            self.open_video(os.path.normpath(path))
+
+    def _say(self, text: str):
+        if self.ws is not None:
+            self.ws.toast(text)
+        elif self.start is not None:
+            self.start.say(text)
+
+    def open_video(self, path: str):
+        """Reads the file first (in a thread); the open video stays until the new one is known to work."""
+        self._opening += 1
+        n = self._opening
+        self._say(f"Opening {os.path.basename(path)}…")
+
+        def work():
+            src, error = None, ""
+            try:
+                src = probe(path) if os.path.isfile(path) else None
+                error = "" if src else "it is not there any more"
+            except (RenderError, ValueError) as exc:
+                error = str(exc)
+            self.post(lambda: self._probed(n, path, src, error))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _probed(self, n: int, path: str, src, error: str):
+        if n != self._opening:
+            return
+        if src is None:
+            self._say(f"{os.path.basename(path)} cannot be opened: {error.splitlines()[-1] if error else 'unknown reason'}")
+            return
+        if self.ws is not None:
+            if not self.ws.can_leave():
+                self._say("")
+                return
+            self.ws.leave()
+            self.ws = None
+        if self.start is not None:
+            self.start.destroy()
+            self.start = None
+        model = EditModel(self.after, self.after_cancel)
+        model.open(src)
+        recent.opened(path)
+        self.title(f"{os.path.basename(path)} - {TITLE}")
+        self.ws = Workspace(self, model, self.post, self.browse)
+        self.ws.pack(fill="both", expand=True)
+
+    def on_close(self):
+        if self.ws is not None:
+            if not self.ws.can_leave():
+                return
+            self.ws.leave()
+            self.ws = None
+        for job in self.tk.call("after", "info"):            # timers of widgets that are going away
+            try:
+                self.after_cancel(job)
+            except ValueError:
+                pass
+        self.destroy()
+
+    # ---- keys --------------------------------------------------------------------------------------------------------
+    def _bind_keys(self):
+        self.bind("<Button-1>", self._leave_field, add="+")
+        plain = {"<space>": "play_pause", "<Home>": "go_start", "<End>": "go_end", "<Delete>": "delete_selected", "<Escape>": "escape"}
+        for seq, name in plain.items():
+            self.bind(seq, lambda e, n=name: self._key(e, lambda ws: getattr(ws, n)()))
+        for seq, s in (("<Left>", -5), ("<Right>", 5), ("<Shift-Left>", -1), ("<Shift-Right>", 1)):
+            self.bind(seq, lambda e, s=s: self._key(e, lambda ws: ws.step(s)))
+        for key, is_start in (("i", True), ("I", True), ("o", False), ("O", False)):
+            self.bind(f"<KeyPress-{key}>", lambda e, s=is_start: self._key(e, lambda ws: ws.mark(s)))
+        for key in ("z", "Z"):                                      # Caps Lock gives Z too: the Shift bit tells
+            self.bind(f"<Control-{key}>", lambda e: self._command(lambda ws: ws.redo() if e.state & 1 else ws.undo()))
+        for key in ("y", "Y"):
+            self.bind(f"<Control-{key}>", lambda e: self._command(lambda ws: ws.redo()))
+        for key in ("o", "O"):
+            self.bind(f"<Control-{key}>", lambda e: self._browse_key())
+        self.bind("<F1>", lambda e: self._command(lambda ws: ws.show_page(ShortcutsPage)))
+
+    def _key(self, event, do):
+        """A key that is also text: not while typing, not with Ctrl / Alt."""
+        if self.ws is None or event.state & 0x20004:
+            return None
+        if focus_is_text(self):
+            if event.keysym == "Escape":
+                self.focus_set()                                    # Esc leaves the field first
+            return None
+        do(self.ws)
+        return "break"
+
+    def _command(self, do):
+        if self.ws is not None:
+            do(self.ws)
+        return "break"
+
+    def _browse_key(self):
+        if self.start is None or self.start.open_button.cget("state") == "normal":
+            self.browse()
+        return "break"
+
+    def _leave_field(self, event):
+        """A click anywhere else ends typing (CTk's buttons do not take the focus), so I / O / Delete work again."""
+        if event.widget is not self and not isinstance(event.widget, str) and event.widget.winfo_class() in ("Entry", "Text"):
+            return
+        if focus_is_text(self):
+            self.focus_set()

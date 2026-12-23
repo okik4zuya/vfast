@@ -83,6 +83,7 @@ class TimelineView(ctk.CTkFrame):
     GUTTER_W = 62         # track names, only with set_tracks
     EDGE_PX = 5
     SNAP_PX = 6
+    TRACK_FILL, HEAD_FILL, MARK_FILL = TRACK, PLAYHEAD, SELECTED_OUTLINE      # another look for a subclass
     FOLLOW_PAUSE = 2.5    # s after a manual zoom/pan during which the view does not follow the playhead
 
     def __init__(self, parent, duration: float = 0.0,
@@ -262,7 +263,7 @@ class TimelineView(ctk.CTkFrame):
         ly = self._lane_y0()
         for lane in range(self._n_lanes()):
             top = ly + lane * self.LANE_H
-            c.create_rectangle(tg.PAD, top + 2, w - tg.PAD, top + self.LANE_H - 2, fill=TRACK, width=0)
+            c.create_rectangle(tg.PAD, top + 2, w - tg.PAD, top + self.LANE_H - 2, fill=self.TRACK_FILL, width=0)
         order = [i for i in range(len(self.items)) if i != self.selected]
         if self.selected is not None:
             order.append(self.selected)               # drawn last = on top
@@ -321,7 +322,7 @@ class TimelineView(ctk.CTkFrame):
         for i, it in enumerate(self.items):            # every item as a thin tick, whole duration
             x = tg.minimap_x(it.start, vp.duration, vp.width)
             c.create_line(x, y + 2, x, y + self.MINIMAP_H - 2,
-                          fill=SELECTED_OUTLINE if i == self.selected else "#64748b")
+                          fill=self.MARK_FILL if i == self.selected else "#64748b")
         if vp.span < vp.duration - 1e-6:
             x1, x2 = tg.minimap_box(vp)
             c.create_rectangle(x1, y, x2, y + self.MINIMAP_H, outline=MINIMAP_BOX, width=1)
@@ -334,12 +335,12 @@ class TimelineView(ctk.CTkFrame):
         vp = self.vp
         y_mm = self._minimap_y0()
         mx = tg.minimap_x(self.playhead, vp.duration, vp.width)
-        c.create_line(mx, y_mm, mx, y_mm + self.MINIMAP_H, fill=PLAYHEAD, width=1, tags="playhead")
+        c.create_line(mx, y_mm, mx, y_mm + self.MINIMAP_H, fill=self.HEAD_FILL, width=1, tags="playhead")
         if vp.t0 <= self.playhead <= vp.t1:
             x = vp.x_of(self.playhead)
             y = self.TOP
-            c.create_line(x, y, x, y_mm - 2, fill=PLAYHEAD, width=2, tags="playhead")
-            c.create_polygon(x - 5, y, x + 5, y, x, y + 6, fill=PLAYHEAD, outline="", tags="playhead")
+            c.create_line(x, y, x, y_mm - 2, fill=self.HEAD_FILL, width=2, tags="playhead")
+            c.create_polygon(x - 5, y, x + 5, y, x, y + 6, fill=self.HEAD_FILL, outline="", tags="playhead")
 
     # ---- mouse ------------------------------------------------------------------------------------
     def _in_minimap(self, y: float) -> bool:

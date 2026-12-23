@@ -1,17 +1,18 @@
 ---
 name: vfast-editor
-description: vfast Editor (phase 1 engine built, phases 2-5 to do), a separate one-window app in this repo that edits one video on one timeline (Remove, Speed-up, Overlay, Voice) - decisions, layout, data model, time mapping, two-step render, live preview, autosave, 0.1.0 scope, phases, packaging as a zip
+description: vfast Editor (phases 1-2 built: engine and window; phases 3-5 to do), a separate one-window app in this repo that edits one video on one timeline (Remove, Speed-up, Overlay, Voice) - decisions, layout, data model, time mapping, two-step render, live preview, autosave, 0.1.0 scope, phases, packaging as a zip
 metadata:
   type: project
   tier: T1
   created: 2026-12-23 11:56
-  updated: 2026-12-23 12:44
+  updated: 2026-12-23 13:12
 ---
 
 # vfast Editor - plan
 
-Status: **phase 1 (engine) built, committed by the user as 19d3596; phases 2-5 not built.** On 2026-12-23 the user stopped the run after phase 1: phase 2 is done in a
-new chat session. Read "Phase 1 as built", "Handoff to phase 2" and "Rules of the run" first.
+Status: **phase 1 (engine, commit 19d3596) and phase 2 (window, uncommitted) built; phases 3-5 not built.** Each phase is its own chat session.
+Read "Phase 2 as built", "Handoff to phase 3" and "Rules of the run" first.
+Run from source: `venv-gui\Scripts\python.exe gui\editor_main.py [video]`.
 
 ## Phase 1 as built
 New, all without Tk (tests: `test_timemap`, `test_editspec`, `test_edit_render`):
@@ -36,16 +37,45 @@ AAC file; original silent only under cues; changed narration does not re-encode 
 Tests 2026-12-23: 32 new OK; 446 old, 445 OK in the parallel run, the other (`test_mpv_ranges` badge status, timing) passed 3 of 3 alone.
 Known cost: ffmpeg's `aac` encoder runs at about 16x real time, so step 2 takes minutes on a 52 min video (`aac_mf` not decided). Measure in phase 4.
 
-## Handoff to phase 2
-- **Started, never run or tested, no tests:** `gui/EDITOR_VERSION`, `gui/editor/{__init__,undo,recent,model}.py`, empty `gui/editor/inspector/`.
-  `undo.History` = snapshots with typing merged by tag; `recent` = `editor_*` settings; `model.EditModel` = spec + undo + selection + warnings, meant as
-  the one place all changes go through. Review them or replace them.
-- Design choices so far: English UI; own English texts for sidecar messages; new styles only added to `STYLES`; removing a take only drops it from the
-  list (file stays, undo works); a cue starting in a removed part plays at the cut, with a warning and "Move after it"; blur / image stay inside
-  the video, at least 16 px.
-- Reuse for tests: `PanelBase` (tests/test_trim_panel.py, mpv mocked), `RecBase` (test_voiceover_rec_panel.py, microphone replaced by lavfi).
+## Phase 2 as built
+Layout was shown to the user with sample data first and approved ("sudah sesuai"), then wired. In `gui/editor/`:
+- `window.py` `EditorWindow`: start screen <-> workspace, `post(fn)` = the only way from a thread into Tk, keys, close. `start_screen.py`, `recent.py`.
+- `layout.py` `Layout` = widgets, pages, menus, no engine; `workspace.py` `Workspace(Layout)` = player, live overlays, seek, add, move, undo, render.
+- `model.py` `EditModel` = spec + undo + selection + warnings + autosave. All changes go through it; pages only show it (`sync()` / `commit()`).
+- `inspector/`: `base.py` (Page, fields, Start / End), `blocks.py` (Remove, Speed-up, Cue), `overlay.py`, `project.py` (+ Shortcuts, About), `render.py`.
+- `edit_timeline.py` (4 tracks), `stage.py` (mpv or still + dragged box), `still.py` (frame + overlays drawn with Pillow), `geometry.py`, `render_job.py`,
+  `theme.py`, `version.py`.
+Changed in shared code, additive: `MpvEmbed.load(options=())`, `MpvEmbed.set_video_filter(graph)` (ordered, newest wins; Effects keeps `set_filters`),
+`get_time_pos_async` also ignores RuntimeError (window closed meanwhile); `TimelineView` colours as class attributes with the old defaults.
+Phase 1 fix: `editspec.block_name` numbers each overlay kind for itself ("Blur 1", not "Blur 2").
 
-## Rules of the run (from the user, still valid for phases 2-5)
+Differences from the plan:
+- No `Voice` under Add yet, no Settings in the `...` menu, no sound / microphone rows on the Project page: nothing is shown that does not work.
+- Project page also lists all problems with "Show"; speed can be typed (1.25-8) besides 2x / 3x / 4x / 6x.
+- Editing goes on during a render; the render uses a copy of the edit taken at Start.
+- Render never offers Start in a read-only folder.
+
+Tests (new): `test_editor_model` 21, `test_editor_window` 25 (mpv mocked), `test_editor_e2e` 1 = the real window, real mpv, real ffmpeg: all five block types
+added, closed, reopened, rendered; every output frame number right (30.0 s from 40 s), sound within 60 ms, text / blur / image on exactly the
+computed frames and pixels. All 478 older tests (446 + 32 of phase 1) pass too, 2026-12-23, three parallel groups, about 5 min. `VFAST_SHOTS=<folder>` makes it save a picture of each screen.
+Also checked: clips rotated 90 / 180 / 270 look the same in mpv and in the still; a still of the 52 min recording takes 0.9-1.5 s.
+
+Known gaps:
+- Two editor windows on the same video overwrite each other's edit. A photo with an EXIF rotation is not turned. The last ruler label is cut off at the edge.
+- At 760x520 the Text page has to be scrolled.
+- Not tested: real mouse by the user, a really read-only folder (only simulated), a full render of the long recording (phase 4).
+Traps: in CTk subclasses never name a method `_draw` or an attribute `size`; `tk_popup` blocks on Windows, so tests call `overlay_menu.invoke(n)`;
+`get_time_pos_async` needs a real mainloop (the e2e test runs as a generator under `after`); a CTk frame gets its clicks on `_canvas`.
+
+## Handoff to phase 3 (Voice)
+- The Voice track shows and moves cues; `CuePage` in `inspector/blocks.py` shows only start / warning / delete: replace it. `model.add("voice", t)` works;
+  `Workspace.add_at("voice", ..)` (double-click on the track) does nothing on purpose, and `Voice` is missing under Add in `layout.py`: switch both on.
+- Engine is ready: `editspec.cue_block`, `voice_home(video)`, voice step in `edit_render` (tested in phase 1). Reuse `vo_record.TakeRecorder` and the
+  ElevenLabs client; tests: `RecBase` in test_voiceover_rec_panel.py (microphone replaced by lavfi).
+- Settings goes into the `...` menu (Ctrl+,) and opens as a page in the right panel, like Shortcuts and About (`show_page`).
+- Removing a take only drops it from the list (file stays, undo works). Add sound (Mute / Keep, E9), voice source and microphone to the Project page.
+
+## Rules of the run (from the user, still valid for phases 3-5)
 - No commit, branch or push. The current vfast looks and behaves as before. Changes in `gui/core` and `gui/widgets` are additive only.
 - Do not stop to ask; take the simplest option that fits the plan and note why. Stuck: note what was tried, go on, report. A denied action is not worked around.
 - Before each phase copy `gui/` and `memory/` to the scratchpad. After each phase: new and all old tests pass, then update this file, todo-list, status.
@@ -123,6 +153,13 @@ Proposed by Claude, user did not object, never explicitly confirmed (mention whe
 - Block colour marks the kind; each track also has a name and an icon. A problem block has a dashed outline and "!".
 - Start screen: "Open a video" + Recent. The Open dialog starts in the last folder.
 - Not drawn yet: ElevenLabs settings, the list of takes, overlay text style, image overlay, the "bin/ not found" screen. All go in the inspector.
+
+### Style (taken from the interactive mockup `vfast_editor_app_full_mockup`, 2026-12-23; code: `gui/editor/theme.py`)
+- Background `#18191b`, video area `#111214`, lines `#25272a`, raised / chosen `#34363a`, hover `#2b2d31`, text `#ececec`, muted `#a5a7ab`.
+- Accent `#378add` with text `#042c53` (hover `#85b7eb`), only for the main action. Delete = text `#f09595`. Warning box `#633806` / `#fac775`.
+- Blocks (fill / text): Remove `#791f1f` / `#f7c1c1`, Speed-up `#085041` / `#9fe1cb`, Overlay `#3c3489` / `#cecbf6`, Voice `#633806` / `#fac775`.
+  Selected = white outline, problem = dashed `#fac775` + "!". Playhead `#ed93b1`. Buttons flat, 28 px, radius 6, 12 px text.
+- Click on an empty track = seek AND nothing selected (Project); click on the ruler = seek only, the selection stays.
 
 ## Menu and Settings
 - **No menu bar.** One `...` button beside Render: Open video (Ctrl+O), Open file location, Settings (Ctrl+,), Keyboard
@@ -253,6 +290,8 @@ vfast-editor/  vfast-editor.exe, _internal/, bin/ (ffmpeg, ffprobe, mpv, models)
 - Voice source: the TTS route is still undecided ([[voiceover-engines]]). The editor can start with Recorded only.
 
 ## Change log
+- 2026-12-23 13:12: Phase 2 built and tested (window, timeline, inspector, live overlays, moving, undo, autosave, render); handoff to phase 3.
+- 2026-12-23 12:58: Phase 2 started; style section added; layout built with sample data (no player, saving or render wired yet), user asked to check the layout first.
 - 2026-12-23 12:44: Phase 1 closed: test results, commit 19d3596.
 - 2026-12-23 12:34: Phase 1 built (engine + tests), differences and handoff written; run stopped here by the user, phase 2 in a new session.
 - 2026-12-23 12:13: Name / version confirmed; autonomous run without commits; real recording (copy) for the long test.

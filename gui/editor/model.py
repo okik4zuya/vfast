@@ -4,33 +4,47 @@ Every change goes through `change()`: it is saved (SpecSession, ~0.5 s later), b
 called; the window redraws from the model, never the other way round. Blocks are addressed as (track, id)."""
 import copy
 import os
-import tempfile
+import uuid
 
 from core import editspec as es
 from core import voiceover as vo
 from core.edit_render import Source
-from core.sidecar import fingerprint
+from core.sidecar import fingerprint, sidecar_path
 from core.timemap import TimeMap
+from editor import geometry
 from editor.undo import History
 
 TRACKS = ("remove", "fast", "overlay", "voice")
 NEW_LENGTH = 5.0          # s of a new block
-MIN_SIZE = 16             # px: blur and image are never smaller
-DEFAULTS = {"text": {"text": "Text", "size": 48, "color": "white", "bg": "black@0.6"}, "blur": {"strength": 20}, "image": {}}
+DEFAULTS = {"text": {"text": "Text", "color": "white", "bg": "black@0.6"},
+            "blur": {"strength": 20}, "image": {}}
 
 
 def can_write(folder: str) -> bool:
+    """Really tries it (os.access knows nothing about Windows permissions; tempfile retries for ages when refused)."""
+    probe = os.path.join(folder, f".vfast-{uuid.uuid4().hex}.tmp")
     try:
-        with tempfile.TemporaryFile(dir=folder):
-            return True
+        os.close(os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
     except OSError:
         return False
+    try:
+        os.remove(probe)
+    except OSError:
+        pass
+    return True
 
 
 class EditModel:
-    def __init__(self, schedule, cancel, on_change=lambda: None, on_select=lambda: None):
-        self.session = es.EditSession(schedule, cancel)
-        self.on_change, self.on_select = on_change, on_select
+    def __init__(self, schedule, cancel, on_change=lambda: None, on_select=lambda: None, on_saved=lambda: None):
+        def then_tell(ms, write):
+            def run():
+                write()
+                self.on_saved()
+            return schedule(ms, run)
+
+        self.session = es.EditSession(then_tell, cancel)
+        self.on_change, self.on_select, self.on_saved = on_change, on_select, on_saved
+        self.notices: list[str] = []          # what went wrong while the saved edit was read
         self.history = History()
         self.source: Source | None = None
         self.selected: tuple[str, str] | None = None
@@ -54,7 +68,10 @@ class EditModel:
 
     def open(self, src: Source) -> None:
         self.session.switch_video(None)          # also when it is the same file: read it from the disk again
+        saved = sidecar_path(src.path, es.EDIT)
+        there = os.path.exists(saved)
         self.session.switch_video(src.path)
+        self.notices = self._read_problems(saved, there)
         self.source, self.home, self.selected = src, es.voice_home(src.path), None
         self.writable = can_write(os.path.dirname(os.path.abspath(src.path)))
         fp = fingerprint(src.path, src.duration, src.width, src.height)
@@ -64,6 +81,30 @@ class EditModel:
         self._derive()
         self.on_select()
         self.on_change()
+
+    def _read_problems(self, saved: str, there: bool) -> list[str]:
+        """The session's own messages are Indonesian and meant for the panels of vfast."""
+        if there and not os.path.exists(saved):
+            return [f"The saved edit could not be read, so this one starts empty. The old file was kept as {os.path.basename(saved)}.bak."]
+        n = len(self.session.warnings)
+        return [f"{n} part{'s' if n > 1 else ''} of the saved edit could not be used and "
+                f"{'were' if n > 1 else 'was'} left out."] if n else []
+
+    # ---- saving -------------------------------------------------------------------------------------------
+    @property
+    def save_state(self) -> str:
+        """"saved" | "saving" | "error" """
+        if self.session._timer is not None:
+            return "saving"
+        return "error" if self.session.save_error else "saved"
+
+    def save_now(self) -> bool:
+        """Write what is not on the disk yet, also after a failed attempt. False = it cannot be saved."""
+        if self.session.save_error:
+            self.session._dirty = True
+        self.session.flush()
+        self.on_saved()
+        return not self.session.save_error
 
     def close(self) -> None:
         self.session.switch_video(None)
@@ -171,16 +212,18 @@ class EditModel:
             cid = es.next_id(self.rows(track), track)
             row = {"id": cid, "start": vo.fmt_time(t), "end": vo.fmt_time(end)}
             if track == "overlay":
-                row = {"id": cid, "type": kind, **self._place(kind), **DEFAULTS[kind], **row, **fields}
+                size = {"size": max(self.source.height // 15 // 2 * 2, 12)} if kind == "text" else {}
+                row = {"id": cid, "type": kind, **size, **DEFAULTS[kind], **row, **fields}
+                row.update(geometry.first_place(row, self.source.width, self.source.height))
             self._put(track, [*self.rows(track), row])
         self.select(track, cid)
         return cid
 
-    def _place(self, kind: str) -> dict:
-        w, h = self.source.width, self.source.height
-        if kind == "blur":
-            return {"x": w // 3 // 2 * 2, "y": h // 3 // 2 * 2, "w": max(w // 3 // 2 * 2, MIN_SIZE), "h": max(h // 4 // 2 * 2, MIN_SIZE)}
-        return {"x": w // 10, "y": h // 10}
+    def place(self, row_id: str, tag: str = "", **box) -> None:
+        """New x / y / w / h of an overlay (video pixels), kept inside the video."""
+        fx = self.row("overlay", row_id)
+        if fx is not None:
+            self.update_row("overlay", row_id, tag, **geometry.keep_inside(fx, box, self.source.width, self.source.height))
 
     def delete(self, track: str, row_id: str) -> None:
         """Files stay on disk (undo brings the block back with its takes)."""
@@ -216,8 +259,33 @@ class EditModel:
     def warnings_for(self, track: str, row_id: str) -> list[es.Warn]:
         return [w for w in self.warnings if (w.track, w.id) == (track, row_id)]
 
+    def fix_label(self, w: es.Warn) -> str:
+        """Text of the button that solves it; "" = the user has to do it in the block itself."""
+        if w.fix:
+            return w.fix
+        if w.kind == "overlay_removed":
+            return "Move after it" if self._after(w) is not None else "Delete it"
+        return "Delete it" if w.kind in ("fast_removed", "bad_time") else ""
+
+    def _after(self, w: es.Warn) -> float | None:
+        """Where an overlay that lies in a removed part would be seen again."""
+        span = self.span(w.track, w.id)
+        t = self.tmap.next_kept(span[0]) if span and self.tmap.pieces else None
+        return t if t is not None and self.total - t >= es.MIN_LENGTH else None
+
     def fix(self, w: es.Warn) -> None:
         if w.kind == "cue_removed" and w.value is not None:
             self.set_span("voice", w.id, w.value, None)
         elif w.kind in ("file_changed", "resolution_changed"):
             self.accept_source()
+        elif w.kind == "overlay_removed" and (t := self._after(w)) is not None:
+            s, e = self.span(w.track, w.id)
+            self.set_span(w.track, w.id, t, t + e - s)
+        elif w.kind in ("overlay_removed", "fast_removed", "bad_time"):
+            self.delete(w.track, w.id)
+
+    def replace_image(self, row_id: str, path: str) -> None:
+        fx = self.row("overlay", row_id)
+        if fx is not None:
+            box = geometry.keep_inside(dict(fx, path=path), {}, self.source.width, self.source.height)
+            self.update_row("overlay", row_id, path=path, **box)

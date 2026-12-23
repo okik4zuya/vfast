@@ -1,0 +1,161 @@
+"""How an open video is arranged: header, picture, panel, timeline. What the buttons do is in workspace.py."""
+import os
+import tkinter as tk
+
+import customtkinter as ctk
+
+from editor import theme
+from editor.edit_timeline import EditTimeline
+from editor.inspector.blocks import FastPage, RemovePage, VoicePage
+from editor.inspector.overlay import OverlayPage
+from editor.inspector.project import AboutPage, ProjectPage, ShortcutsPage
+from editor.inspector.render import RenderPage
+from editor.stage import Stage
+
+PAGES = {"remove": RemovePage, "fast": FastPage, "overlay": OverlayPage, "voice": VoicePage}
+PANEL_W = 268
+
+
+class Layout(ctk.CTkFrame):
+    """Only the arrangement and what shows the model; Workspace adds the player, saving and rendering."""
+
+    moving = False            # an overlay is being moved on the still frame
+
+    def __init__(self, parent, model, job):
+        super().__init__(parent, fg_color=theme.BG, corner_radius=0)
+        self.model, self.job = model, job
+        self.page = None
+        self._toast_job = None
+        self.grid_rowconfigure(1, weight=1)
+        self.grid_columnconfigure(0, weight=1)
+        self._build_header()
+        self.stage = Stage(self, self.placed, self.picked, self.toggle_move)
+        self.stage.grid(row=1, column=0, sticky="nsew")
+        side = ctk.CTkFrame(self, fg_color=theme.BG, corner_radius=0)
+        side.grid(row=1, column=1, sticky="ns")
+        ctk.CTkFrame(side, fg_color=theme.LINE, width=1, corner_radius=0).pack(side="left", fill="y")
+        self.panel = ctk.CTkScrollableFrame(side, fg_color=theme.BG, width=PANEL_W - 28, corner_radius=0,
+                                            scrollbar_button_color=theme.LINE, scrollbar_button_hover_color=theme.RAISED)
+        self.panel.pack(side="left", fill="y", expand=True, padx=(8, 0), pady=6)
+        self._build_bottom()
+
+    def _build_header(self):
+        bar = ctk.CTkFrame(self, fg_color=theme.BG, corner_radius=0, height=46)
+        bar.grid(row=0, column=0, columnspan=2, sticky="ew")
+        bar.pack_propagate(False)
+        self.name = theme.label(bar, os.path.basename(self.model.video or ""), size=13, bold=True)
+        self.name.pack(side="left", padx=(14, 10))
+        self.render_button = theme.button(bar, "Render", self.show_render, "main", 76)
+        self.render_button.pack(side="right", padx=(6, 12))
+        self.more = theme.button(bar, "•••", self._popup_menu, width=34)
+        self.more.pack(side="right", padx=2)
+        self.redo_button = theme.button(bar, "↷", self.redo, width=32)
+        self.redo_button.pack(side="right", padx=2)
+        self.undo_button = theme.button(bar, "↶", self.undo, width=32)
+        self.undo_button.pack(side="right", padx=2)
+        for b in (self.undo_button, self.redo_button):
+            b.configure(font=theme.font(16))
+        self.saved = theme.label(bar, "Saved", muted=True)
+        self.saved.pack(side="left")
+        self.retry = theme.button(bar, "Try again", self.save_again, "soft")
+        self.menu = theme.menu(self)
+        for text, key, command in (("Open video…", "Ctrl+O", self.open_other), ("Open file location", "", self.open_location),
+                                   ("Keyboard shortcuts", "F1", lambda: self.show_page(ShortcutsPage)),
+                                   ("About", "", lambda: self.show_page(AboutPage))):
+            self.menu.add_command(label=text, accelerator=key, command=command)
+        ctk.CTkFrame(self, fg_color=theme.LINE, height=1, corner_radius=0).grid(row=0, column=0, columnspan=2, sticky="sew")
+
+    def _build_bottom(self):
+        low = ctk.CTkFrame(self, fg_color=theme.BG, corner_radius=0)
+        low.grid(row=2, column=0, columnspan=2, sticky="ew")
+        ctk.CTkFrame(low, fg_color=theme.LINE, height=1, corner_radius=0).pack(fill="x")
+        bar = ctk.CTkFrame(low, fg_color="transparent", height=36)
+        bar.pack(fill="x", padx=12, pady=(4, 0))
+        theme.label(bar, "Add", muted=True).pack(side="left", padx=(0, 6))
+        theme.button(bar, "Remove", lambda: self.add_here("remove")).pack(side="left")
+        theme.button(bar, "Speed-up", lambda: self.add_here("fast")).pack(side="left")
+        self.overlay_button = theme.button(bar, "Overlay ▾", lambda: self.popup_overlay(None))
+        self.overlay_button.pack(side="left")
+        theme.button(bar, "Fit", lambda: self.timeline.zoom_full(), width=40).pack(side="right")
+        self.result_button = theme.button(bar, "Result view", self.toggle_result)
+        self.result_button.pack(side="right", padx=4)
+        self.said = tk.Label(bar, text="", width=1, anchor="center", bg=theme.BG, fg=theme.WARN_TEXT, font=("Segoe UI", 9))
+        self.said.pack(side="left", fill="x", expand=True, padx=8)
+        self.timeline = EditTimeline(low, self.model, self.seek, self.add_at)
+        self.timeline.pack(fill="x", padx=(12, 6), pady=(2, 8))
+        self._add_time = None
+        self.overlay_menu = theme.menu(self)
+        for kind in ("text", "blur", "image"):
+            self.overlay_menu.add_command(label=kind.capitalize() + ("…" if kind == "image" else ""),
+                                          command=lambda k=kind: self.add_overlay(k))
+
+    # ---- showing ------------------------------------------------------------------------------------------
+    def _popup_menu(self):
+        theme.popup(self.menu, self.more)
+
+    def popup_overlay(self, seconds):
+        """seconds None = at the playhead"""
+        self._add_time = seconds
+        if seconds is None:
+            theme.popup(self.overlay_menu, self.overlay_button)
+        else:
+            try:
+                self.overlay_menu.tk_popup(*self.winfo_pointerxy())
+            finally:
+                self.overlay_menu.grab_release()
+
+    def toast(self, text: str):
+        self.said.configure(text=text)
+        if self._toast_job is not None:
+            self.after_cancel(self._toast_job)
+        self._toast_job = self.after(5000, lambda: self.said.configure(text=""))
+
+    def show_page(self, cls, *args):
+        if self.page is not None:
+            self.page.commit()
+            self.page.destroy()
+        self.page = cls(self.panel, self, *args)
+        self.page.pack(fill="x", padx=(2, 4))
+        self.page.sync()
+        self.panel._parent_canvas.yview_moveto(0)
+        self.refresh_header()
+
+    def show_selected(self):
+        key = self.model.selected
+        if key:
+            self.show_page(PAGES[key[0]], *key)
+        else:
+            self.show_page(ProjectPage)
+
+    def show_block(self, track=None, row_id: str = ""):
+        """Also when it is selected already but another page is open."""
+        if self.model.selected == ((track, row_id) if track else None):
+            self.show_selected()
+        else:
+            self.model.select(track, row_id)
+
+    def show_render(self):
+        self.show_page(RenderPage)
+
+    @property
+    def showing_render(self) -> bool:
+        return isinstance(self.page, RenderPage)
+
+    def show_result_button(self, on: bool):
+        theme.set_kind(self.result_button, "soft" if on else "ghost")
+
+    def refresh_header(self):
+        m = self.model
+        state = "read-only" if not m.writable else m.save_state
+        text, color = {"saved": ("Saved", theme.MUTED), "saving": ("Saving…", theme.MUTED),
+                       "read-only": ("Read-only folder: changes cannot be saved", theme.WARN_TEXT),
+                       "error": ("Not saved: the edit file cannot be written", theme.WARN_TEXT)}[state]
+        self.saved.configure(text=text, text_color=color)
+        if state == "error":
+            self.retry.pack(side="left", padx=8)
+        else:
+            self.retry.pack_forget()
+        self.undo_button.configure(state="normal" if m.history.can_undo else "disabled")
+        self.redo_button.configure(state="normal" if m.history.can_redo else "disabled")
+        self.render_button.configure(text=f"Rendering {self.job.percent}%" if self.job.running else "Render")
+        theme.set_kind(self.render_button, "soft" if self.showing_render else "main")

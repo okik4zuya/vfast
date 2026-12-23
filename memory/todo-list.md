@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-23 12:34
+  updated: 2026-12-23 13:12
 ---
 
 # vfast — To-Do
@@ -149,7 +149,8 @@ metadata:
 - [ ] ON HOLD (covered by vfast Editor): overlay inside the Cut render - see [[timeline-migration]], [[vfast-editor]]
 - [ ] vfast Editor: user click-test after the autonomous run of phases 1-5 (no commits during the run) - see [[vfast-editor]]
 - [x] vfast Editor phase 1: check live overlays in the embedded mpv (swap while playing, images, long recording), then timemap, editspec, edit_render + tests - see [[vfast-editor]]
-- [ ] vfast Editor phase 2 (new session; `gui/editor/` holds untested starter files): window, start screen, timeline, inspector, undo, Render - see [[vfast-editor]]
+- [x] vfast Editor phase 2: window, start screen, timeline, inspector, live overlays, undo, Render, 47 tests - see [[vfast-editor]]
+- [ ] vfast Editor phase 2: user click-test from source (`gui/editor_main.py`), then commit if OK - see [[vfast-editor]]
 - [ ] vfast Editor phase 3: Voice (text, Record, play a cue, ElevenLabs key in Settings, Generate) - see [[vfast-editor]]
 - [ ] vfast Editor phase 4: Draft, keyboard, small windows, error screens, long recording - see [[vfast-editor]]
 - [ ] vfast Editor phase 5: onedir build + zip, bin/ beside the exe - see [[vfast-editor]]

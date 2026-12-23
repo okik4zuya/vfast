@@ -68,6 +68,8 @@ class MpvEmbed(ctk.CTkFrame):
         self._audio_want: Optional[tuple] = None   # (preview path | None, hear_original), newest wins
         self._audio_rev = 0
         self._audio_lock = threading.Lock()
+        self._vf_want: Optional[str] = None        # set_video_filter: not sent yet
+        self._vf_lock = threading.Lock()
 
         # Plain tk.Frame, not CTkFrame: CTkFrame draws rounded-corner canvas
         # art over children which can conflict with mpv's child HWND painting.
@@ -174,10 +176,12 @@ class MpvEmbed(ctk.CTkFrame):
         # "%N%" = the next N bytes are literal, so commas/colons/quotes in a filtergraph need no escaping.
         return f"lavfi=graph=%{len(graph.encode('utf-8'))}%{graph}"
 
-    def load(self, path: str, start: Optional[str] = None, vf: str = "", af: str = "", mute: bool = False):
+    def load(self, path: str, start: Optional[str] = None, vf: str = "", af: str = "", mute: bool = False,
+             options: tuple = ()):
         """Tear down any running mpv and relaunch it embedded, on `path`. `vf`/`af` are libavfilter
         graphs applied from the first frame (so a freshly loaded video never flashes the previous
-        video's effects). `mute` starts it silent (Voiceover: the original audio is dropped, D22)."""
+        video's effects). `mute` starts it silent (Voiceover: the original audio is dropped, D22).
+        `options`: more mpv options, e.g. "--pause" (vfast Editor)."""
         self.stop()
         self._payload, self._sim = None, False   # the new player knows nothing; the owner re-sends
         self._audio_want = None
@@ -225,6 +229,7 @@ class MpvEmbed(ctk.CTkFrame):
             cmd.append(f"--start={start}")
         if mute:
             cmd.append("--mute=yes")
+        cmd += options
         if vf:
             cmd.append("--vf=" + self._lavfi_option(vf))
         if af:
@@ -316,6 +321,30 @@ class MpvEmbed(ctk.CTkFrame):
         for prop, graph in (("vf", vf), ("af", af)):
             value = [{"name": "lavfi", "params": {"graph": graph}}] if graph else []
             self.send_command_async(["set_property", prop, value])
+
+    def set_video_filter(self, graph: str):
+        """The video graph alone, always the NEWEST one, retried while mpv is still starting (set_filters sends each
+        call from its own thread, so quick changes could arrive swapped)."""
+        self._vf_want = graph
+        if not self.is_running() or not self.pipe_name:
+            return
+        pipe_name, proc = self.pipe_name, self.proc
+
+        def worker():
+            with self._vf_lock:
+                for _ in range(24):
+                    want = self._vf_want
+                    if self.proc is not proc or want is None:
+                        return
+                    value = [{"name": "lavfi", "params": {"graph": want}}] if want else []
+                    if send_command(pipe_name, ["set_property", "vf", value]):
+                        if self._vf_want is want:
+                            self._vf_want = None
+                            return
+                    else:
+                        time.sleep(0.3)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _warn_once(self, text: str):
         if not self._warned and self.log:
@@ -442,7 +471,7 @@ class MpvEmbed(ctk.CTkFrame):
             value = query_property(pipe_name, "time-pos", timeout=1.5)
             try:
                 self.after(0, lambda: callback(value))
-            except tk.TclError:
+            except (tk.TclError, RuntimeError):
                 pass  # widget destroyed while query was in flight
 
         threading.Thread(target=worker, daemon=True).start()

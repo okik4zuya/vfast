@@ -1,0 +1,76 @@
+"""One render at a time, in a thread; the page and the header read `state`. No tkinter: `post(fn)` brings a call to the Tk
+thread."""
+import copy
+import threading
+
+from core.edit_render import Render, Result
+
+
+class RenderJob:
+    """state: idle | running | done | failed | stopped"""
+
+    def __init__(self, post, on_change=lambda: None, render=Render):
+        self._post, self.on_change, self._render = post, on_change, render
+        self.state = "idle"
+        self.result: Result | None = None
+        self.step, self.fractions = "picture", {"picture": 0.0, "voice": 0.0}
+        self.stopping = False
+        self._run = None
+        self._thread = None
+        self._shown = -1
+
+    @property
+    def running(self) -> bool:
+        return self.state == "running"
+
+    @property
+    def percent(self) -> int:
+        """Of the whole; the picture takes most of the time."""
+        return int(100 * (0.8 * self.fractions["picture"] + 0.2 * self.fractions["voice"]))
+
+    def start(self, video: str, spec: dict) -> bool:
+        if self.running:
+            return False
+        self.state, self.result, self.stopping, self._shown = "running", None, False, -1
+        self.step, self.fractions = "picture", {"picture": 0.0, "voice": 0.0}
+        self._run = self._render(video, copy.deepcopy(spec), on_progress=self._progress)
+        self._thread = threading.Thread(target=self._work, args=(self._run,), daemon=True)
+        self._thread.start()
+        self.on_change()
+        return True
+
+    def stop(self):
+        if self.running:
+            self.stopping = True
+            self._run.stop()
+            self.on_change()
+
+    def stop_and_wait(self, seconds: float = 10.0):
+        """For closing the window: the half-written files are gone when this returns."""
+        if self.running:
+            self._run.stop()
+            self._thread.join(seconds)
+
+    def reset(self):
+        """Seen: back to the start page."""
+        if not self.running:
+            self.state = "idle"
+
+    def _work(self, run):
+        try:
+            res = run.run()
+        except Exception as exc:                       # never leave the page on "Rendering"
+            res = Result(error=f"{type(exc).__name__}: {exc}")
+        self._post(lambda: self._finished(res))
+
+    def _progress(self, step: str, fraction: float):
+        self.step, self.fractions[step] = step, fraction
+        whole = int(fraction * 100) + (1000 if step == "voice" else 0)
+        if whole != self._shown:                       # ffmpeg reports far more often than a page can show
+            self._shown = whole
+            self._post(self.on_change)
+
+    def _finished(self, res: Result):
+        self.result = res
+        self.state = "done" if res.ok else "stopped" if res.stopped else "failed"
+        self.on_change()

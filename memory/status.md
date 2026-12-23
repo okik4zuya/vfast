@@ -5,15 +5,15 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-23 12:44
+  updated: 2026-12-23 13:12
 ---
 
 # vfast — Status
 
 ## Current state
 
-**2026-12-23 12:44. HEAD 19d3596, gui/VERSION 0.1.2.**
-- **vfast Editor 0.1.0: phase 1 (engine) done, all tests pass; phase 2 starts in a new session** - handoff in [[vfast-editor]].
+**2026-12-23 13:12. HEAD 9def89e, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.**
+- **vfast Editor 0.1.0: phases 1-2 done, phase 2 uncommitted** (engine + window, measured through the real window); next is phase 3 (Voice) in a new session - [[vfast-editor]].
 - Trim / Cut on the new timeline, not click-tested by the user - [[timeline-migration]].
 - Waiting for the user: TTS route [[voiceover-engines]], speed-up phase 3 [[cut-speed-ranges]], listening [[denoise-voice-presets]].
 - Open click-tests and rebuilds - [[todo-list]].

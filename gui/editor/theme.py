@@ -1,0 +1,74 @@
+"""Look of vfast Editor (from the agreed mockup, memory `vfast-editor.md` > Style) and the few widgets every page uses."""
+import tkinter as tk
+
+import customtkinter as ctk
+
+BG, VIDEO_BG, LINE = "#18191b", "#111214", "#25272a"
+RAISED, HOVER = "#34363a", "#2b2d31"
+TEXT, MUTED, OFF = "#ececec", "#a5a7ab", "#5e6166"
+ACCENT, ACCENT_TEXT, ACCENT_HOVER = "#378add", "#042c53", "#85b7eb"
+DANGER = "#f09595"
+WARN_BG, WARN_TEXT = "#633806", "#fac775"
+BAD = "#e24b4a"
+# (fill, text) per track
+TRACK = {"remove": ("#791f1f", "#f7c1c1"), "fast": ("#085041", "#9fe1cb"), "overlay": ("#3c3489", "#cecbf6"),
+         "voice": ("#633806", "#fac775")}
+
+
+def font(size: int = 12, bold: bool = False) -> ctk.CTkFont:
+    return ctk.CTkFont(family="Segoe UI", size=size, weight="bold" if bold else "normal")
+
+
+def label(parent, text: str = "", muted: bool = False, size: int = 12, bold: bool = False, wrap: int = 0, **kw):
+    kw.setdefault("text_color", MUTED if muted else TEXT)
+    return ctk.CTkLabel(parent, text=text, font=font(size, bold), anchor="w", justify="left", wraplength=wrap,
+                        height=20, **kw)
+
+
+def button(parent, text: str, command, kind: str = "ghost", width: int = 0, **kw):
+    """kind: ghost (flat) | soft (raised) | main (the accent, one per screen) | danger (red text)"""
+    fill = {"ghost": "transparent", "soft": RAISED, "main": ACCENT, "danger": "transparent"}[kind]
+    ink = {"main": ACCENT_TEXT, "danger": DANGER}.get(kind, TEXT)
+    b = ctk.CTkButton(parent, text=text, command=command, width=width or 10, height=28, corner_radius=6, fg_color=fill,
+                      text_color=ink, hover_color=ACCENT_HOVER if kind == "main" else HOVER, font=font(12, kind == "main"),
+                      text_color_disabled=OFF, **kw)
+    return b
+
+
+def set_kind(b, kind: str):
+    b.configure(fg_color=ACCENT if kind == "main" else RAISED if kind == "soft" else "transparent",
+                text_color=ACCENT_TEXT if kind == "main" else TEXT,
+                hover_color=ACCENT_HOVER if kind == "main" else HOVER, font=font(12, kind == "main"))
+
+
+def entry(parent, width: int = 110, **kw):
+    return ctk.CTkEntry(parent, width=width, height=28, corner_radius=6, fg_color=VIDEO_BG, border_color=RAISED,
+                        border_width=1, text_color=TEXT, font=font(12), **kw)
+
+
+def choice(parent, values: list[str], command):
+    """A row of buttons of which one is chosen."""
+    return ctk.CTkSegmentedButton(parent, values=values, command=command, height=28, corner_radius=6, fg_color=LINE,
+                                  selected_color=RAISED, selected_hover_color=RAISED, unselected_color=LINE,
+                                  unselected_hover_color=HOVER, text_color=TEXT, font=font(12))
+
+
+def menu(parent) -> tk.Menu:
+    return tk.Menu(parent, tearoff=0, bg="#212327", fg=TEXT, activebackground=RAISED, activeforeground=TEXT,
+                   disabledforeground=OFF, bd=0, relief="flat", font=("Segoe UI", 9))
+
+
+def popup(m: tk.Menu, widget):
+    """Under `widget`."""
+    try:
+        m.tk_popup(widget.winfo_rootx(), widget.winfo_rooty() + widget.winfo_height() + 2)
+    finally:
+        m.grab_release()
+
+
+def clock(seconds: float) -> str:
+    """0:05.0 / 1:02:30.0"""
+    t = round(max(seconds, 0.0), 1)
+    h, rest = divmod(int(t), 3600)
+    tail = f"{rest % 60:02d}.{round((t - int(t)) * 10)}"
+    return f"{h}:{rest // 60:02d}:{tail}" if h else f"{rest // 60}:{tail}"

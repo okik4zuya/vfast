@@ -216,8 +216,10 @@ def ordered(rows: list[dict]) -> list[dict]:
 
 
 def block_name(spec: dict, track: str, row_id: str) -> str:
-    """"Remove 2", "Blur 1", "Cue 3": numbered in time order."""
+    """"Remove 2", "Blur 1", "Cue 3": numbered in time order, every kind of overlay for itself."""
     rows = ordered(spec["voice"]["cues"] if track == "voice" else spec[track])
+    kind = next((r.get("type") for r in rows if r["id"] == row_id), None)
+    rows = [r for r in rows if r.get("type") == kind]
     for n, r in enumerate(rows, 1):
         if r["id"] == row_id:
             return _name(track, n, r)
