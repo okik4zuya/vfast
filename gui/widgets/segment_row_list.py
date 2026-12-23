@@ -88,16 +88,16 @@ class SegmentRowList(ctk.CTkFrame):
             entry["end_mark"].pack(side="left", padx=(0, 4))
             # no Select button: focusing a field selects its row
             for w in (start_entry, end_entry):
-                w.bind("<FocusIn>", lambda e, f=row_frame: self._select(self._index_of(f)), add="+")
+                w.bind("<FocusIn>", lambda e, f=row_frame: self.select(self._index_of(f)), add="+")
 
         if self.selectable and not cap:
             select_btn = ctk.CTkButton(row_frame, text="Select", width=64,
-                                        command=lambda: self._select(idx))
+                                        command=lambda: self.select(idx))
             select_btn.pack(side="left", padx=(0, 4))
             entry["select_btn"] = select_btn
 
-        # far right edge, away from the ⏺/Select buttons, and confirmed (see _request_delete)
-        delete_btn = make_delete_button(row_frame, lambda: self._request_delete(idx))
+        # far right edge, away from the ⏺/Select buttons, and confirmed (see request_delete)
+        delete_btn = make_delete_button(row_frame, lambda: self.request_delete(idx))
         delete_btn.pack(side="right", padx=(0, 2))
         entry["delete_btn"] = delete_btn
 
@@ -110,9 +110,9 @@ class SegmentRowList(ctk.CTkFrame):
         self._wire_row(idx)
         self._notify_change()
         if self.selectable:
-            self._select(idx)
+            self.select(idx)
 
-    def _request_delete(self, idx: int):
+    def request_delete(self, idx: int):
         """Ask before deleting a row the user has filled in; untouched rows (still at the values
         they were created with, or empty) go without a dialog."""
         if idx >= len(self.rows):
@@ -131,12 +131,15 @@ class SegmentRowList(ctk.CTkFrame):
             return
         self.rows[idx]["frame"].destroy()
         del self.rows[idx]
-        if self.selected_index == idx:
+        was_selected = self.selected_index == idx
+        if was_selected:
             self.selected_index = None
+        elif self.selected_index is not None and self.selected_index > idx:
+            self.selected_index -= 1              # the selected row moved up with the others
         self._relayout()
         self._notify_change()
-        if self.selectable and self.rows and self.selected_index is None:
-            self._select(0)
+        if self.selectable and self.rows and was_selected:  # not when another list holds the selection
+            self.select(0)
 
     def _index_of(self, frame) -> int:
         return next(i for i, e in enumerate(self.rows) if e["frame"] is frame)
@@ -162,7 +165,7 @@ class SegmentRowList(ctk.CTkFrame):
         self.on_goto(idx, is_start, seconds, explicit)
 
     def _capture(self, idx: int, is_start: bool):
-        self._select(idx)
+        self.select(idx)
         if self.on_capture:
             self.on_capture(idx, is_start)
 
@@ -174,10 +177,10 @@ class SegmentRowList(ctk.CTkFrame):
                 if isinstance(child, ctk.CTkLabel):
                     child.configure(text=f"{i + 1}.")
             if "select_btn" in entry:
-                entry["select_btn"].configure(command=lambda j=i: self._select(j))
-            entry["delete_btn"].configure(command=lambda j=i: self._request_delete(j))
+                entry["select_btn"].configure(command=lambda j=i: self.select(j))
+            entry["delete_btn"].configure(command=lambda j=i: self.request_delete(j))
 
-    def _select(self, idx: int):
+    def select(self, idx: int):
         self.selected_index = idx
         for i, entry in enumerate(self.rows):
             if self.on_capture is not None:

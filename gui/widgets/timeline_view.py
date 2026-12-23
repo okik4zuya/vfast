@@ -8,14 +8,24 @@ video, all on ONE tk.Canvas. It holds no data of its own beyond what it draws: t
     on_edit(index, start, end, final) a block was moved / resized; final=False while dragging (view only),
                                      True once on release (owner writes the spec only then, D-plan)
     on_add_at(seconds)               double-click on empty track
+    on_add_track(track, seconds)     the same with the track index; if given it is called instead of on_add_at
+                                     (not for a double-click on the ruler: no track there)
+
+Options for range panels (Trim / Cut / Overlay); the defaults are Voiceover's behaviour:
+    click="point"      a click on a block seeks to the clicked moment, not to the block's start (a range can cover
+                       the whole video, then there is no empty track left to click)
+    open_resize=True   the right edge of an open-ended item (end=None) can be dragged; it gets an end. Dragged back
+                       to the open end it reports None again
+    set_tracks(names)  named tracks (Item.track), names in a gutter left of the canvas
 
 Mouse: wheel = zoom at the cursor, Shift+wheel = pan, middle-drag = pan, drag on the minimap = move the window.
 Wheel handlers return "break": panels put timelines inside a CTkScrollableFrame.
 Status is never shown by colour alone (D19): suggested = dashed outline, over = thick red outline, plus the
-label text the owner gives. widgets/timeline.py (the old Cut/Trim bar) is untouched; it migrates later (phase 7).
+label text the owner gives.
 """
 import time
 import tkinter as tk
+from dataclasses import replace
 from typing import Callable, Optional
 
 import customtkinter as ctk
@@ -42,6 +52,9 @@ STYLES = {
     "tight": {"outline": "#f59e0b", "width": 2},
     "over": {"outline": "#ef4444", "width": 3},
     "selected": {"outline": "#ffd43b", "width": 2},
+    "clip": {"fill": "#0f766e", "outline": "#2dd4bf"},              # Trim: a bulk clip
+    "remove": {"fill": "#991b1b", "outline": "#f87171"},            # Cut: taken out of the result
+    "speedup": {"fill": "#166534", "outline": "#4ade80"},           # Cut: played faster
     # background spans
     "fast": {"fill": "#14532d", "text": "#4ade80"},
     "removed": {"fill": "#7f1d1d", "text": "#fca5a5"},
@@ -59,13 +72,15 @@ def style_of(style: str, selected: bool = False) -> dict:
 
 
 class TimelineView(ctk.CTkFrame):
+    TOP = 0               # free strip above the ruler (RangeTimeline draws the playhead flag there)
     RULER_H = 20
     LANE_H = 30
     BG_H = 8              # background span strip (speed-up / removed) above the lanes
     MINIMAP_H = 12
     GAP = 4
     MIN_LANES = 1
-    MAX_LANES = 4         # more overlapping lanes than this share the last one
+    MAX_LANES = 4         # more overlapping lanes than this (per track) share the last one
+    GUTTER_W = 62         # track names, only with set_tracks
     EDGE_PX = 5
     SNAP_PX = 6
     FOLLOW_PAUSE = 2.5    # s after a manual zoom/pan during which the view does not follow the playhead
@@ -74,11 +89,18 @@ class TimelineView(ctk.CTkFrame):
                  on_select: Optional[Callable[[int], None]] = None,
                  on_seek: Optional[Callable[[float, bool], None]] = None,
                  on_edit: Optional[Callable[[int, float, Optional[float], bool], None]] = None,
-                 on_add_at: Optional[Callable[[float], None]] = None):
+                 on_add_at: Optional[Callable[[float], None]] = None,
+                 on_add_track: Optional[Callable[[int, float], None]] = None,
+                 click: str = "start", open_resize: bool = False):
         super().__init__(parent, fg_color="transparent")
+        self.on_add_track, self.click, self.open_resize = on_add_track, click, open_resize
+        self.tracks: list[str] = []           # names; empty = one track without a gutter
+        self.max_lanes = self.MAX_LANES
+        self._first_row = [0, 1]              # first row per track + total rows (tg.track_rows)
+        self._gutter: Optional[tk.Canvas] = None
         self.on_select, self.on_seek, self.on_edit, self.on_add_at = on_select, on_seek, on_edit, on_add_at
         self.items: list[tg.Item] = []
-        self.lanes: list[int] = []
+        self.lanes: list[int] = []           # canvas row per item
         self.background: list[tuple] = []     # (start, end, style, label)
         self.selected: Optional[int] = None
         self.playhead: Optional[float] = None
@@ -89,9 +111,10 @@ class TimelineView(ctk.CTkFrame):
         self._manual_view_at = 0.0
 
         self.canvas = tk.Canvas(self, height=self._height(), bg=BG, highlightthickness=0)
-        self.canvas.pack(fill="x", expand=True)
+        self.canvas.pack(side="left", fill="x", expand=True)
         c = self.canvas
         c.bind("<Configure>", self._on_configure)
+        c.bind("<Motion>", self._on_hover)
         c.bind("<ButtonPress-1>", self._on_press)
         c.bind("<B1-Motion>", self._on_motion)
         c.bind("<ButtonRelease-1>", self._on_release)
@@ -104,10 +127,10 @@ class TimelineView(ctk.CTkFrame):
 
     # ---- layout ------------------------------------------------------------------------------
     def _n_lanes(self) -> int:
-        return min(max(max(self.lanes, default=-1) + 1, self.MIN_LANES), self.MAX_LANES)
+        return max(self._first_row[-1], self.MIN_LANES)
 
     def _lane_y0(self) -> int:
-        return self.RULER_H + self.BG_H + self.GAP
+        return self.TOP + self.RULER_H + self.BG_H + self.GAP
 
     def _minimap_y0(self) -> int:
         return self._lane_y0() + self._n_lanes() * self.LANE_H + self.GAP
@@ -115,8 +138,20 @@ class TimelineView(ctk.CTkFrame):
     def _height(self) -> int:
         return self._minimap_y0() + self.MINIMAP_H + 2
 
-    def _lane_of(self, i: int) -> int:
-        return min(self.lanes[i], self.MAX_LANES - 1)
+    def _relayout(self):
+        """Rows per item and the canvas height, after the items or tracks changed."""
+        self.lanes, self._first_row = tg.track_rows(self.items, len(self.tracks), self.open_end, self.max_lanes)
+        h = self._height()
+        if int(self.canvas.cget("height")) != h:
+            self.canvas.configure(height=h)
+        self._draw_gutter(h)
+
+    def track_at(self, y: float) -> Optional[int]:
+        """Track index under canvas y, None outside the lanes (ruler, background strip, minimap)."""
+        row = (y - self._lane_y0()) // self.LANE_H
+        if y < self._lane_y0() or row >= self._n_lanes():
+            return None
+        return next(k for k in range(len(self._first_row) - 1) if row < self._first_row[k + 1])
 
     # ---- owner API -----------------------------------------------------------------------------
     def set_duration(self, duration: float):
@@ -126,16 +161,25 @@ class TimelineView(ctk.CTkFrame):
     def set_fps(self, fps: Optional[float]):
         self.fps = fps
 
+    def set_tracks(self, names: list[str], max_lanes: int = MAX_LANES):
+        """Named tracks, top to bottom; an empty track keeps its row. max_lanes: overlap rows per track."""
+        self.tracks, self.max_lanes = list(names), max(max_lanes, 1)
+        if self.tracks and self._gutter is None:
+            self._gutter = tk.Canvas(self, width=self.GUTTER_W, bg=BG, highlightthickness=0)
+            self._gutter.pack(side="left", before=self.canvas)
+        elif not self.tracks and self._gutter is not None:
+            self._gutter.destroy()
+            self._gutter = None
+        self._relayout()
+        self.redraw()
+
     def set_items(self, items: list[tg.Item], selected: Optional[int] = None, open_end: Optional[float] = None):
         if self._drag and self._drag["kind"] in ("body", "left", "right"):
             self._drag = None                 # the owner replaced the data mid-drag: drop the drag
         self.items = list(items)
         self.open_end = self.vp.duration if open_end is None else open_end
-        self.lanes = tg.assign_lanes(self.items, self.open_end)
         self.selected = selected if selected is not None and 0 <= selected < len(self.items) else None
-        h = self._height()
-        if int(self.canvas.cget("height")) != h:
-            self.canvas.configure(height=h)
+        self._relayout()
         self.redraw()
 
     def set_background(self, spans: list[tuple]):
@@ -181,20 +225,30 @@ class TimelineView(ctk.CTkFrame):
         self.vp = self.vp.resized(event.width)
         self.redraw()
 
+    def _draw_gutter(self, height: int):
+        g = self._gutter
+        if g is None:
+            return
+        g.delete("all")
+        g.configure(height=height)
+        for k, name in enumerate(self.tracks):
+            top = self._lane_y0() + self._first_row[k] * self.LANE_H
+            g.create_text(self.GUTTER_W - 2, top + self.LANE_H / 2, text=name, anchor="e", fill=RULER_FG, font=FONT)
+
     def redraw(self):
         c = self.canvas
         c.delete("all")
         w = self.vp.width
         vp = self.vp
         # ruler
+        y0 = self.TOP + self.RULER_H
         for tick in tg.ruler_ticks(vp):
             if tick.label:
-                c.create_line(tick.x, self.RULER_H - 7, tick.x, self.RULER_H, fill=RULER_FG)
-                c.create_text(tick.x + 2, 2, text=tick.label, anchor="nw", fill=RULER_FG, font=FONT)
+                c.create_line(tick.x, y0 - 7, tick.x, y0, fill=RULER_FG)
+                c.create_text(tick.x + 2, self.TOP + 2, text=tick.label, anchor="nw", fill=RULER_FG, font=FONT)
             else:
-                c.create_line(tick.x, self.RULER_H - 3, tick.x, self.RULER_H, fill=TICK)
+                c.create_line(tick.x, y0 - 3, tick.x, y0, fill=TICK)
         # background spans
-        y0 = self.RULER_H
         for s, e, style, label in self.background:
             if not vp.visible(s, e):
                 continue
@@ -222,7 +276,7 @@ class TimelineView(ctk.CTkFrame):
         end = tg.item_end(it, self.open_end)
         if not vp.visible(it.start, end):
             return
-        top = self._lane_y0() + self._lane_of(i) * self.LANE_H + 3
+        top = self._lane_y0() + self.lanes[i] * self.LANE_H + 3
         bottom = top + self.LANE_H - 6
         x1, x2 = vp.x_of(it.start), vp.x_of(end)
         if x2 - x1 < 3:
@@ -237,7 +291,7 @@ class TimelineView(ctk.CTkFrame):
             inner = STYLES["over" if "over" in flags else "tight"]["outline"]   # keep the warning visible
             c.create_rectangle(x1 + 3, top + 3, x2 - 3, bottom - 3, outline=inner, width=2, fill="", tags=(tag,))
         if it.editable and i == self.selected and x2 - x1 >= 3 * self.EDGE_PX:
-            for x in ([x1] + ([x2] if it.resizable and it.end is not None else [])):
+            for x in ([x1] + ([x2] if it.resizable and (it.end is not None or self.open_resize) else [])):
                 c.create_rectangle(x - 2, top + 4, x + 2, bottom - 4, fill=SELECTED_OUTLINE, width=0, tags=(tag,))
         if it.label:
             vis1, vis2 = max(x1, tg.PAD), min(x2, vp.width - tg.PAD)
@@ -283,8 +337,9 @@ class TimelineView(ctk.CTkFrame):
         c.create_line(mx, y_mm, mx, y_mm + self.MINIMAP_H, fill=PLAYHEAD, width=1, tags="playhead")
         if vp.t0 <= self.playhead <= vp.t1:
             x = vp.x_of(self.playhead)
-            c.create_line(x, 0, x, y_mm - 2, fill=PLAYHEAD, width=2, tags="playhead")
-            c.create_polygon(x - 5, 0, x + 5, 0, x, 6, fill=PLAYHEAD, outline="", tags="playhead")
+            y = self.TOP
+            c.create_line(x, y, x, y_mm - 2, fill=PLAYHEAD, width=2, tags="playhead")
+            c.create_polygon(x - 5, y, x + 5, y, x, y + 6, fill=PLAYHEAD, outline="", tags="playhead")
 
     # ---- mouse ------------------------------------------------------------------------------------
     def _in_minimap(self, y: float) -> bool:
@@ -292,12 +347,27 @@ class TimelineView(ctk.CTkFrame):
         return y0 - 2 <= y <= y0 + self.MINIMAP_H + 2
 
     def _hit(self, x, y) -> tg.Hit:
-        lanes = [self._lane_of(i) for i in range(len(self.items))]
-        return tg.hit_test(self.vp, x, y, self.items, lanes, self._lane_y0(), self.LANE_H, self.open_end,
-                           self.EDGE_PX)
+        return tg.hit_test(self.vp, x, y, self.items, self.lanes, self._lane_y0(), self.LANE_H, self.open_end,
+                           self.EDGE_PX, open_resize=self.open_resize)
+
+    def _on_hover(self, event):
+        """Not sent while a button is down, so the cursor stays during a drag."""
+        cursor = self._cursor_at(event)
+        if str(self.canvas.cget("cursor")) != cursor:
+            self.canvas.configure(cursor=cursor)
+
+    def _cursor_at(self, event) -> str:
+        """<-> over an edge that a drag would move."""
+        hit = self._hit(event.x, event.y)
+        it = self.items[hit.index] if hit.kind in ("left", "right") else None
+        # an item whose end is only drawn moves as a whole by its left edge (see _on_press): no resize cursor
+        return "sb_h_double_arrow" if it and (it.resizable or it.end is None) else ""
 
     def _snap(self, t: float, index: int) -> float:
-        targets = [] if self.playhead is None else [self.playhead]
+        targets = [0.0, self.vp.duration]              # the exact video end, not the nearest frame before it
+        mark = self._drag["playhead"]                  # where it was at the press: during the drag it follows the block
+        if mark is not None:
+            targets.append(mark)
         for j, it in enumerate(self.items):
             if j != index:
                 targets += [it.start, tg.item_end(it, self.open_end)]
@@ -323,8 +393,10 @@ class TimelineView(ctk.CTkFrame):
         kind = hit.kind if it.editable else "click"
         if kind == "left" and not it.resizable and it.end is not None:
             kind = "body"      # its end is only drawn (e.g. an estimated length): moving the start moves it all
-        self._drag = {"kind": kind, "index": hit.index, "x0": event.x, "start": it.start, "end": it.end,
-                      "moved": False, "new": (it.start, it.end)}
+        opened = kind == "right" and it.end is None   # open-ended: its edge is dragged from the open end
+        self._drag = {"kind": kind, "index": hit.index, "x0": event.x, "start": it.start,
+                      "end": tg.item_end(it, self.open_end) if opened else it.end, "opened": opened,
+                      "moved": False, "new": (it.start, it.end), "playhead": self.playhead}
 
     def _on_motion(self, event):
         d = self._drag
@@ -352,28 +424,33 @@ class TimelineView(ctk.CTkFrame):
         else:
             e = self._snap(e, i) if e is not None else e
             s, e = tg.drag("right", s, e, 0.0, self.vp.duration)
+        shown = e if d["kind"] == "right" else s
+        if d["opened"] and e >= self.open_end - self.SNAP_PX / self.vp.px_per_s:
+            e = None                                   # dragged back to the open end: still open-ended
         d["new"] = (s, e)
-        old = self.items[i]
-        self.items[i] = tg.Item(s, e, old.label, old.style, old.editable, old.resizable, old.key)
+        self.items[i] = replace(self.items[i], start=s, end=e)
         self._redraw_item(i)
         if self.on_edit:
             self.on_edit(i, s, e, False)
         if self.on_seek:                               # show the frame under the grabbed edge
-            self.on_seek(e if d["kind"] == "right" else s, False)
+            self.on_seek(shown, False)
 
     def _on_release(self, event):
         d, self._drag = self._drag, None
         if d is None:
             return
+        self._on_hover(event)
         if d["kind"] == "seek":
             self._seek(self.vp.t_of(event.x), True)
         elif d["kind"] in ("body", "left", "right", "click"):
             if d.get("moved"):
-                self.lanes = tg.assign_lanes(self.items, self.open_end)
+                self._relayout()
                 self.redraw()
                 if self.on_edit:
                     s, e = d["new"]
                     self.on_edit(d["index"], s, e, True)
+            elif self.click == "point":
+                self._seek(self.vp.t_of(event.x), True)
             elif self.on_seek:
                 self.on_seek(self.items[d["index"]].start, True)
 
@@ -382,7 +459,13 @@ class TimelineView(ctk.CTkFrame):
         # too, or "click a block, then drag it at once" would lose the drag.
         empty = not self._in_minimap(event.y) and self._hit(event.x, event.y).kind == "empty"
         self._on_press(event)
-        if empty and self.on_add_at:
+        if not empty:
+            return
+        if self.on_add_track:
+            track = self.track_at(event.y)
+            if track is not None:
+                self.on_add_track(track, self.vp.t_of(event.x))
+        elif self.on_add_at:
             self.on_add_at(self.vp.t_of(event.x))
 
     def _seek(self, t: float, final: bool):

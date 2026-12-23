@@ -5,7 +5,7 @@ End at / Fill span anchors and holds come in phase 6. Plan and decisions: memory
 `voiceover-engines.md` (R2).
 
 Layout (mpv is a foreign Win32 window, so it can never sit inside a CTkScrollableFrame):
-    [ VideoPane (mpv + transport) | scrollable: voice/model, cue editor + budget, cue list ]
+    [ VideoPane (picker + mpv)    | scrollable: voice/model, cue editor + budget, cue list ]
     [ timeline, full width (outside any scroll frame)                                    ]
     [ summary ..................................... Fit cue  Full  Generate  Render      ]
 
@@ -34,8 +34,7 @@ from core import vo_record as vr
 from core import voiceover as vo
 from core.screen_record import list_microphones
 from core.media import list_videos, video_fps
-from core.playhead import PlayheadPoller
-from core.range_nav import RangeNav
+from core.timeline_player import TimelinePlayer
 from widgets.cue_timeline import CueTimeline
 from widgets.delete_control import confirm_delete, make_delete_button
 from widgets.spec_bar import SpecBanner, ask_load_path, new_session, spec_menu
@@ -67,24 +66,6 @@ _COUNTDOWN = ("3", "2", "1")
 _COUNT_MS = 600                        # per countdown step; the countdown is recorded (room tone for Clean)
 _REC_TICK_MS = 100
 _NOWIN = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-
-
-class _PlayerTap:
-    """The player as RangeNav sees it, but every position it asks for is also drawn as the playhead (the poller
-    is suspended while a cue preview runs: RangePreview polls on its own, one owner at a time)."""
-
-    def __init__(self, mpv, on_pos):
-        self._mpv, self._on_pos = mpv, on_pos
-
-    def __getattr__(self, name):
-        return getattr(self._mpv, name)
-
-    def get_time_pos_async(self, callback):
-        def seen(pos):
-            if pos is not None:
-                self._on_pos(pos)
-            callback(pos)
-        self._mpv.get_time_pos_async(seen)
 
 
 class VoiceoverPanel(ctk.CTkFrame):
@@ -122,7 +103,7 @@ class VoiceoverPanel(ctk.CTkFrame):
         self.session = new_session(self, vo.VoiceoverSession)
         self._build()
         self._bind_keys()
-        self.poller.start()
+        self.tl_player.start()
         self._refresh_files()
 
     # ---- build ---------------------------------------------------------------------------------------
@@ -133,17 +114,18 @@ class VoiceoverPanel(ctk.CTkFrame):
         paned = tk.PanedWindow(self, orient="horizontal", sashwidth=6, sashrelief="raised", bd=0,
                                bg=self.winfo_toplevel().cget("bg"))
         paned.grid(row=0, column=0, sticky="nsew", padx=10, pady=(10, 4))
-        pane = VideoPane(paned, self._on_video_change, hint="⏺ beside Start/End takes the player's current time.")
+        pane = VideoPane(paned, self._on_video_change, controls=False)
         paned.add(pane, minsize=240, width=400, stretch="always")
         self.video_menu, self.mpv_embed = pane.video_menu, pane.mpv_embed
         self.mpv_embed.log = self.app.log
 
         self.timeline = CueTimeline(self, on_select=self._on_timeline_select, on_seek=self._on_timeline_seek,
                                     on_cue_change=self._on_timeline_change, on_add_at=self._add_at)
+        self.mpv_embed.bind_keys(self.timeline.canvas)
         self.timeline.grid(row=1, column=0, sticky="ew", padx=10, pady=(4, 0))
-        self.poller = PlayheadPoller(self.mpv_embed, self.after, self.after_cancel, self._on_playhead)
-        self.nav = RangeNav(_PlayerTap(self.mpv_embed, self._on_preview_pos), self.after, self.after_cancel,
-                            log=self.app.log, tag="Voiceover", on_preview_end=self.poller.resume)
+        self.tl_player = TimelinePlayer(self.mpv_embed, self.after, self.after_cancel, self._on_playhead,
+                                        log=self.app.log, tag="Voiceover")
+        self.poller, self.nav = self.tl_player.poller, self.tl_player.nav
 
         right = ctk.CTkScrollableFrame(paned, fg_color="transparent")
         right.grid_columnconfigure(0, weight=1)
@@ -792,11 +774,7 @@ class VoiceoverPanel(ctk.CTkFrame):
             self._show_budget()
 
     def _on_timeline_seek(self, seconds: float, final: bool):
-        self.poller.jumped(seconds)
-        if final:
-            self.nav.goto(seconds)
-        else:
-            self.nav.scrub(seconds)
+        self.tl_player.seek(seconds, final)
 
     def _on_timeline_change(self, cue_index: int, start: str, end: str, final: bool):
         cues = self.session.spec["cues"]
@@ -813,18 +791,14 @@ class VoiceoverPanel(ctk.CTkFrame):
         self._update_cues(vo.with_cue(cues, cid, start=start, end=end))
         self._load_editor()
 
-    def _on_playhead(self, seconds):
-        self.timeline.set_playhead(seconds)
-
-    def _on_preview_pos(self, seconds: float):
+    def _on_playhead(self, seconds: float | None):
         try:
             self.timeline.set_playhead(seconds)
         except tk.TclError:
             pass
 
     def _goto(self, seconds: float):
-        self.poller.jumped(seconds)
-        self.nav.goto(seconds)
+        self.tl_player.goto(seconds)
 
     def _play_cue(self):
         """The cue's slot, with the voiceover preview track (or the original audio with 'Hear original')."""
@@ -836,10 +810,7 @@ class VoiceoverPanel(ctk.CTkFrame):
         if slot is None or slot[1] <= slot[0]:
             self.app.log(f"{TAG} Cue {i + 1}: no slot to play (check its Start).")
             return
-        self.poller.suspend()
-        self.nav.preview(vo.fmt_time(slot[0]), vo.fmt_time(slot[1]), duration=self._total())
-        if not self.nav.previewing:
-            self.poller.resume()
+        self.tl_player.preview(vo.fmt_time(slot[0]), vo.fmt_time(slot[1]), duration=self._total())
 
     # ---- voice / model / speed -----------------------------------------------------------------------------
     def _on_voice(self, label: str):
@@ -1264,10 +1235,7 @@ class VoiceoverPanel(ctk.CTkFrame):
         slot = self._rec_slot()
         if slot is None or slot[1] <= slot[0]:
             return
-        self.poller.suspend()
-        self.nav.preview(vo.fmt_time(slot[0]), vo.fmt_time(slot[1]), duration=self._total())
-        if not self.nav.previewing:
-            self.poller.resume()
+        self.tl_player.preview(vo.fmt_time(slot[0]), vo.fmt_time(slot[1]), duration=self._total())
 
     def _rec_slot(self):
         """Slot of the cue being recorded (the selection may move meanwhile; the take goes to this cue)."""
@@ -1288,8 +1256,7 @@ class VoiceoverPanel(ctk.CTkFrame):
         r = self._rec
         self._cancel_rec_job()
         r["phase"] = "finish"
-        self.nav.stop()
-        self.poller.resume()
+        self.tl_player.stop_preview()
         self.gen_cue_btn.configure(state="disabled")
         self.rec_label.configure(text="Finishing the take...", text_color="gray70")
         video, spec = self.session.video, self.session.spec
@@ -1317,8 +1284,7 @@ class VoiceoverPanel(ctk.CTkFrame):
         except vr.RecordError:
             pass
         self._rec = None
-        self.nav.stop()
-        self.poller.resume()
+        self.tl_player.stop_preview()
         self._set_busy(None)
         self._apply_audio()
         self.rec_label.configure(text="")
@@ -1781,8 +1747,7 @@ class VoiceoverPanel(ctk.CTkFrame):
                 tk.Misc.unbind_all(self, seq)
             self._commit_text()
             self._cancel_full()
-            self.nav.stop()
-            self.poller.stop()
+            self.tl_player.stop()
             self.session.flush()
         except Exception:
             pass

@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T1
   created: 2026-10-16 07:47
-  updated: 2026-12-09 12:39
+  updated: 2026-12-23 06:07
 ---
 
 # Cut / Trim spec persistence
@@ -33,7 +33,7 @@ spec only through `session.update`.
 - Build-speed radio now remembered in settings (`cut_quality`, `trim_quality`).
 
 ## Rules worth remembering
-- A lone Cut row still showing the default range (0 -> min(5s, duration)) is NOT saved; the default is computed
+- Cut starts empty since 2026-12-23, so every row is saved ([[timeline-migration]]). The range "+ Add range" fills in is computed
   from the spec's video (`session.video`), not the dropdown's, because during a switch the rows still belong to
   the video being left.
 - Trim end == video end is stored as `""`.
@@ -68,3 +68,4 @@ kinds: `bad_factor`, `fast_overlap`, `fast_inside_remove` (+ the existing bad_ti
 - 2026-10-16 07:56: Save spec is dialog-free (next to the video); Spec menu added to Effects; Overlay's menu moved to the header. Real-app scripts: Cut/Trim 28/28, Effects spec 6/6.
 - 2026-10-16 08:04: Overlay moved onto the shared session (autosave/restore/banner), `effect_problem`, Effects skips unfinished overlay rows. 80 tests; real-app scripts: Overlay 20/20.
 - 2026-12-09 12:39: Cut schema v2 (speed-up keys) documented.
+- 2026-12-23 06:07: Cut has no default row any more.

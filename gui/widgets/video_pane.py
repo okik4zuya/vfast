@@ -2,13 +2,16 @@ import customtkinter as ctk
 
 from widgets.mpv_embed import MpvEmbed
 
-_KEYS_HINT = ("Keys (click video first): Space = play/pause, ←/→ = 5s, Shift+←/→ = 1s, "
+_KEYS_HINT = ("Keys (click video or timeline first): Space = play/pause, ←/→ = 5s, Shift+←/→ = 1s, "
               "Home/End = start/end")
 
 
 class VideoPane(ctk.CTkFrame):
-    """Left pane shared by Cut, Trim and Overlay: video dropdown, embedded mpv preview, transport
-    buttons and a hint. Add it straight to the panel's PanedWindow.
+    """Left pane shared by the panels with a preview: video dropdown and embedded mpv preview, plus (`controls=True`:
+    Overlay and Effects) transport buttons and a hint. Add it straight to the panel's PanedWindow.
+
+    Cut, Trim and Voiceover pass `controls=False`: their timeline, the player's keys and mpv's own bar do the same
+    job, and the preview gets the room (user's request, 2026-12-23).
 
     The dropdown, `MpvEmbed` and transport buttons live in a fixed, non-scrolling `top` frame: mpv is
     a real Win32 child window (--wid) and cannot sit inside a Canvas-backed CTkScrollableFrame, and
@@ -22,7 +25,7 @@ class VideoPane(ctk.CTkFrame):
     _MIN_PREVIEW = 120  # never cap the preview below this, even in a very short window
     _HINT_ROOM = 44     # keep a sliver for the hint's scroll area
 
-    def __init__(self, parent, on_video_change, hint: str = ""):
+    def __init__(self, parent, on_video_change, hint: str = "", controls: bool = True):
         super().__init__(parent, fg_color="transparent")
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)  # the scrolling part takes whatever room `top` doesn't use
@@ -36,6 +39,13 @@ class VideoPane(ctk.CTkFrame):
         self.mpv_embed = MpvEmbed(top)
         self.mpv_embed.grid(row=1, column=0, sticky="ew")
 
+        self._transport = None
+        if controls:
+            self._build_controls(top, hint)
+
+        self.bind("<Configure>", self._on_resize)
+
+    def _build_controls(self, top, hint: str):
         # Equal-weight columns that may shrink: 7 fixed-width buttons overflowed the pane's minimum.
         self._transport = ctk.CTkFrame(top, fg_color="transparent")
         self._transport.grid(row=2, column=0, sticky="ew", pady=(8, 0))
@@ -61,10 +71,9 @@ class VideoPane(ctk.CTkFrame):
                      font=ctk.CTkFont(size=11), text_color="gray60", wraplength=330,
                      justify="left", anchor="w").pack(anchor="w")
 
-        self.bind("<Configure>", self._on_resize)
-
     def _on_resize(self, event):
         # CTkFrame forwards <Configure> from its internal canvas, so event.widget is not `self`.
-        used = (self.video_menu.winfo_reqheight() + 8 + self._transport.winfo_reqheight() + 8
-                + 8 + self._HINT_ROOM)
+        used = self.video_menu.winfo_reqheight() + 8
+        if self._transport is not None:
+            used += self._transport.winfo_reqheight() + 8 + 8 + self._HINT_ROOM
         self.mpv_embed.set_max_height(max(self._MIN_PREVIEW, event.height - used))

@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-17 12:18
+  updated: 2026-12-23 11:56
 ---
 
 # vfast — To-Do
@@ -107,7 +107,7 @@ metadata:
 - [x] Cut speed-up Phase 2: on-video status badge + Simulate result (mpv Lua `assets/mpv/vfast_ranges.lua`, one `vfast-state` message, 11 real-mpv tests, panel run + screenshots) - see [[cut-speed-ranges]]
 - [ ] Cut speed-up Phase 2: click-test badge + Simulate by hand (checkbox, scrub into a removed range while paused, play across removed/fast, ▶ row preview with Simulate on, vertical video); check seek stutter on a real long-GOP recording - UNCONFIRMED
 - [ ] Cut speed-up Phase 2: build the exe once and confirm the bundled Lua loads (`assets/mpv/vfast_ranges.lua` in vfast.spec datas; installer unchanged) - UNCONFIRMED
-- [ ] Cut speed-up: decide whether an untouched default Remove row (0-5 s) should stop counting as a range for Run/badge when there are no speed rows (today it counts: Run removes it, the badge flags it) - ask the user
+- [x] Cut speed-up: untouched default Remove row (0-5 s) - decided 2026-12-23: Cut starts empty - see [[timeline-migration]]
 - [ ] Cut speed-up Phase 3: Auto-mark (core/autodetect.py, stdlib only) - see [[cut-speed-ranges]]
 - [ ] Cut speed-up Phase 4: split at source time (two lesson files from one render) - see [[cut-speed-ranges]]
 - [ ] Cut speed-up acceptance: run on D:\dosenberarti\arti-framework\record_261209\recording_2026-12-09_095347_cut.mp4 after phases 1-3 (boundary 33:25.333)
@@ -136,8 +136,24 @@ metadata:
 - [ ] Voiceover: click-test the panel with the real mouse/keyboard (timeline drag/wheel next to real mpv, M, Ctrl+↑/↓, list clicks, ⏺, ▶ cue, Spec Save/Load) - latency and 500-cue drag cost already measured - see [[voiceover-panel]]
 - [ ] Voiceover phase 5: Cut render writes `<output>.cutmap.json` + `source_to_output` + cue suggestions + speed/cut lanes - see [[voiceover-panel]]
 - [ ] Voiceover phase 6: End at / Fill span anchors, fit chips, holds with ripple + re-encode - see [[voiceover-panel]]
-- [ ] Voiceover phase 7: migrate Trim, then Cut, then Overlay to the generic timeline via a facade (order to confirm) - see [[voiceover-panel]]
+- [x] Timeline migration phase 1: foundation (tracks, click-to-point, open end, shared TimelinePlayer) - see [[timeline-migration]]
+- [ ] Timeline migration phase 1: user checks that the Voiceover timeline still feels the same in the real app - see [[timeline-migration]]
+- [x] Timeline migration phase 2: Trim (Keep + Clips tracks, I/O/Delete keys, 19 tests) - see [[timeline-migration]]
+- [ ] Timeline migration phase 2: user click-test of Trim in the real app - see [[timeline-migration]]
+- [x] Timeline migration phase 3: Cut (Remove + Speed-up tracks, starts empty, 26 tests), widgets/timeline.py deleted - see [[timeline-migration]]
+- [ ] Timeline migration phase 3: user click-test of Cut in the real app (then ask before phase 4) - see [[timeline-migration]]
+- [x] Timeline: Start / End flag on the red playhead, + Remove / + Speed-up / + Clip (Cut + Trim) - see [[timeline-migration]]
+- [ ] Timeline: user click-test of the playhead flag (buttons only while paused OK? line vs block grabbing OK?) - see [[timeline-migration]]
+- [x] Cut, Trim, Voiceover: transport buttons and hint texts removed (user's request) - see [[timeline-migration]]
+- [ ] ON HOLD (covered by vfast Editor): timeline migration phase 4, Overlay - see [[timeline-migration]], [[vfast-editor]]
+- [ ] ON HOLD (covered by vfast Editor): overlay inside the Cut render - see [[timeline-migration]], [[vfast-editor]]
+- [ ] vfast Editor phase 0: user click-tests Cut and Trim, then commit the timeline work (when the user asks) - see [[vfast-editor]]
+- [ ] vfast Editor phase 1: prototypes P1 (overlay drag / live overlay in mpv) and P2 (voice in sync with Result view), then timemap, editspec, edit_render + tests - see [[vfast-editor]]
+- [ ] vfast Editor phase 2: window, start screen, timeline, inspector, undo, Render - see [[vfast-editor]]
+- [ ] vfast Editor phase 3: Voice (text, Record, Generate, sync) - see [[vfast-editor]]
+- [ ] vfast Editor phase 4: Draft, keyboard, small windows, error screens, long recording - see [[vfast-editor]]
+- [ ] vfast Editor phase 5: onedir build + zip, bin/ beside the exe - see [[vfast-editor]]
 - [x] gui/: embedded mpv mouse input — mpv's --wid window was WS_DISABLED; now enabled, click video = play/pause, OSC buttons/seekbar clickable, Tk keeps keyboard focus; real-click + 3 real-mpv tests - see [[cut-panel-mpv-embed]]
-- [ ] Commit the embedded-mpv mouse fix (mpv_embed.py, mpv_ipc.py, tests/test_mpv_input.py) after the user tries it
+- [x] Commit the embedded-mpv mouse fix (mpv_embed.py, mpv_ipc.py, tests/test_mpv_input.py) after the user tries it
 - [ ] gui/: user to try click-to-pause + OSC buttons in the real app (restart vfast first) on Cut/Trim/Overlay/Effects/Voiceover - see [[cut-panel-mpv-embed]]
 - [ ] Add Audio: `-shortest` truncates the video when the new audio is shorter - raise with the user (separate small fix) - see [[voiceover-panel]]

@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-17 12:18
+  updated: 2026-12-23 11:56
 ---
 
 # vfast — Memory Index
@@ -28,9 +28,14 @@ metadata:
 - [denoise-voice-presets.md](memories/denoise-voice-presets.md) — Denoise Voice presets, analysis card, what the user rejected by ear, measurement traps
 - [voiceover-panel.md](memories/voiceover-panel.md) — ElevenLabs Voiceover panel: phases 1-4 done (Generate/Render, synced preview B, live API facts, as-built architecture); decisions + phases
 - [voiceover-engines.md](memories/voiceover-engines.md) — voice sources compared (sourced 2026-12-17); ElevenLabs + Recorded + edge-tts; Recorded R1+R2 built, E1-E3 planned
+- [timeline-migration.md](memories/timeline-migration.md) — Trim/Cut/Overlay onto the new timeline: plan, shared interactions, phases 1-3 (Trim, Cut) done, Start / End flag on the playhead; pending render-merge idea
+- [vfast-editor.md](memories/vfast-editor.md) — PLAN for vfast Editor: separate one-timeline app (Remove, Speed-up, Overlay, Voice), source-time spec, two-step render, phases, zip packaging
 
 ## Change log
 
+- 2026-12-23 11:56: Added [[vfast-editor]] (plan only).
+- 2026-12-23 05:34: [[timeline-migration]] line: phase 2 done.
+- 2026-12-23 05:11: Added [[timeline-migration]].
 - 2026-12-17 12:18: [[cut-panel-mpv-embed]] line mentions the mouse fix.
 - 2026-12-17 11:51: [[voiceover-engines]] line: Recorded built.
 - 2026-12-17 10:57: Added [[voiceover-engines]].

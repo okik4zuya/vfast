@@ -78,17 +78,22 @@ class MpvEmbed(ctk.CTkFrame):
         # Keybindings live on our own Tk surface, not on mpv's embedded HWND —
         # Tk keeps keyboard focus (see _focus_surface); keys are translated into
         # the same IPC calls the transport buttons use.
-        self.surface.bind("<space>", self._on_key_toggle_pause)
-        self.surface.bind("<Left>", lambda e: self._on_key_seek(-5))
-        self.surface.bind("<Right>", lambda e: self._on_key_seek(5))
-        self.surface.bind("<Shift-Left>", lambda e: self._on_key_seek(-1))
-        self.surface.bind("<Shift-Right>", lambda e: self._on_key_seek(1))
-        self.surface.bind("<Home>", self._on_key_seek_start)
-        self.surface.bind("<End>", self._on_key_seek_end)
+        self.bind_keys(self.surface)
 
         self.pack_propagate(False)
         self.bind("<Configure>", self._on_configure)
         self.bind("<Destroy>", self._on_destroy)
+
+    def bind_keys(self, widget):
+        """The player's keys while `widget` has the focus: our surface, and the panel's timeline (a click there takes
+        the focus away from the surface)."""
+        widget.bind("<space>", self._on_key_toggle_pause)
+        widget.bind("<Left>", lambda e: self._on_key_seek(-5))
+        widget.bind("<Right>", lambda e: self._on_key_seek(5))
+        widget.bind("<Shift-Left>", lambda e: self._on_key_seek(-1))
+        widget.bind("<Shift-Right>", lambda e: self._on_key_seek(1))
+        widget.bind("<Home>", self._on_key_seek_start)
+        widget.bind("<End>", self._on_key_seek_end)
 
     def _focus_surface(self, event=None):
         """Tk keyboard focus on our surface, so the key bindings above (space, arrows) drive mpv.

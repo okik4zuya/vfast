@@ -10,9 +10,9 @@ from core import spec as specmod
 from core.media import list_videos, format_duration
 from core.cut import (FACTOR_MAX, FACTOR_MIN, cut_speed_media, parse_ranges, parse_time, plan_segments,
                       ranges_payload)
-from core.range_nav import RangeNav
+from core.timeline_player import TimelinePlayer
 from widgets.spec_bar import SpecBanner, ask_load_path, new_session, spec_menu
-from widgets.timeline import Timeline
+from widgets.range_timeline import RangeTimeline, TimelineBar
 from widgets.preview_options import PreviewOptions
 from widgets.segment_row_list import SegmentRowList
 from widgets.video_pane import VideoPane
@@ -27,6 +27,9 @@ _SPEED_TIERS = {
     "balanced": ("fast", 18),
     "high": ("slow", 16),
 }
+REMOVE, FAST = 0, 1       # timeline tracks
+_NEW_RANGE = 5.0          # seconds, a range added by double-click
+_PUSH_MS = 150            # at most one badge update per this many ms
 
 
 class CutPanel(ctk.CTkFrame):
@@ -45,17 +48,15 @@ class CutPanel(ctk.CTkFrame):
     maximizing the window grows/shrinks the preview correctly in both
     dimensions together instead of ever pillarboxing.
 
-    Left pane (`left`): split into a fixed, non-scrolling `left_top` (header,
-    video picker, `MpvEmbed` — the one region that must stay off the
-    Canvas-backed scrolling path, since a foreign HWND can't live inside a
-    `CTkScrollableFrame`'s Canvas) and a `CTkScrollableFrame` `left_scroll`
-    below it (transport buttons, Set Start/End, keybinding hint) that takes
-    whatever vertical room `left_top` doesn't use and scrolls once its own
-    content overflows that.
+    Left pane: `VideoPane` without transport buttons (video picker + `MpvEmbed`), never inside a scrolling
+    container, since a foreign HWND can't live inside a `CTkScrollableFrame`'s Canvas.
 
-    Right pane (`right`, scrollable): Timeline, Remove ranges, Speed-up ranges (+ one global factor and
-    audio choice), build speed, output, Run —
-    gets the full panel height regardless of how tall the preview is."""
+    Right pane (`right`, scrollable): Remove ranges, Speed-up ranges (+ one global factor and audio
+    choice), build speed, output, Run.
+
+    Below both panes, full width: the zoomable timeline with the tracks Remove and Speed-up. The two row lists stay
+    the data; the timeline is redrawn from them (`_refresh_timeline`) and writes into them (`_on_timeline_change`).
+    At most one row is selected in total. Both lists start empty: every row is a range the user chose."""
 
     def __init__(self, parent, app: "App"):
         super().__init__(parent, fg_color="transparent")
@@ -67,6 +68,7 @@ class CutPanel(ctk.CTkFrame):
         self.session = new_session(self, segspec.CutSession)
         self._build()
         self._refresh_files()
+        self.tl_player.start()
 
     def _build(self):
         self.grid_rowconfigure(0, weight=1)
@@ -78,19 +80,26 @@ class CutPanel(ctk.CTkFrame):
         # widget with no CTk theming of its own.
         paned = tk.PanedWindow(self, orient="horizontal", sashwidth=6, sashrelief="raised",
                                 bd=0, bg=self.winfo_toplevel().cget("bg"))
-        paned.grid(row=0, column=0, sticky="nsew", padx=16, pady=16)
+        paned.grid(row=0, column=0, sticky="nsew", padx=16, pady=(16, 6))
 
         # `stretch="always"`: the video pane keeps absorbing extra space when the window is resized,
         # rather than the sash staying pinned at a fixed pixel offset. `width=` only sets the
         # *initial* pane size; after that the user's drag (or window resize) decides it.
-        pane = VideoPane(paned, self._on_video_change,
-                         hint="⏺ beside Start/End takes the player's current time.")
+        pane = VideoPane(paned, self._on_video_change, controls=False)
         paned.add(pane, minsize=260, width=400, stretch="always")
         self.video_menu = pane.video_menu
         self.mpv_embed = pane.mpv_embed
         self.mpv_embed.log = self.app.log
-        self.nav = RangeNav(self.mpv_embed, self.after, self.after_cancel, log=self.app.log, tag="Cut",
-                            on_preview_end=self._resume_sim)
+        self.tl_player = TimelinePlayer(self.mpv_embed, self.after, self.after_cancel, self._on_playhead,
+                                        log=self.app.log, tag="Cut", on_preview_end=self._resume_sim)
+        self.timeline = RangeTimeline(self, ["Remove", "Speed-up"], ["remove", "speedup"], add_tracks={REMOVE, FAST},
+                                      on_select=self._on_timeline_select, on_seek=self.tl_player.seek,
+                                      on_change=self._on_timeline_change, on_add=self._on_timeline_add,
+                                      on_mark=self._on_timeline_mark, on_delete=self._on_timeline_delete,
+                                      on_deselect=self._on_timeline_deselect)
+        self.mpv_embed.bind_keys(self.timeline.canvas)
+        self.timeline.grid(row=1, column=0, sticky="ew", padx=16)
+        TimelineBar(self, self.timeline).grid(row=2, column=0, sticky="ew", padx=16, pady=(4, 10))
 
         right = ctk.CTkScrollableFrame(paned, fg_color="transparent")
         right.grid_columnconfigure(1, weight=1)
@@ -109,14 +118,9 @@ class CutPanel(ctk.CTkFrame):
         self.banner.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 6))
         self.banner.grid_remove()
 
-        ctk.CTkLabel(right, text="Timeline:").grid(row=2, column=0, columnspan=2, sticky="w")
-        self.timeline = Timeline(right, mode="multi", on_change_layer=self._on_timeline_change,
-                                on_scrub=self.nav.scrub)
-        self.timeline.grid(row=3, column=0, columnspan=2, pady=(4, 8), sticky="ew")
-
         ctk.CTkLabel(right, text="Remove ranges:").grid(row=4, column=0, columnspan=2, sticky="w")
         self.segment_list = SegmentRowList(right, selectable=True,
-                                            on_change=self._on_segments_change,
+                                            on_change=self._rows_changed,
                                             on_select=lambda i: self._on_select("remove", i),
                                             default_range=self._default_range,
                                             on_capture=lambda i, st: self._apply_mpv_time("remove", i, st),
@@ -124,11 +128,10 @@ class CutPanel(ctk.CTkFrame):
                                             on_preview=self._preview_row)
         self.segment_list.grid(row=5, column=0, columnspan=2, sticky="ew")
 
-        # Speed-up ranges: a second list on the same source timeline. It starts EMPTY (a default row
-        # would speed up the first 5 s of every untouched video).
+        # Speed-up ranges: a second list on the same source timeline.
         ctk.CTkLabel(right, text="Speed-up ranges:").grid(row=6, column=0, columnspan=2, sticky="w", pady=(10, 0))
         self.fast_list = SegmentRowList(right, selectable=True,
-                                        on_change=self._on_fast_change,
+                                        on_change=self._rows_changed,
                                         on_select=lambda i: self._on_select("fast", i),
                                         default_range=self._default_fast_range,
                                         on_capture=lambda i, st: self._apply_mpv_time("fast", i, st),
@@ -205,13 +208,13 @@ class CutPanel(ctk.CTkFrame):
         return media
 
     def _on_video_change(self):
-        self.nav.stop()
+        self.tl_player.stop_preview()
         self._sim_suspended = False
         self._persist()  # whatever is typed belongs to the video being left
         media = self._current_video()
         duration = media.duration if media else 0.0
         self.session.switch_video(media.path if media else None)
-        self.timeline.set_duration(duration)
+        self.timeline.load_video(media.path if media else None, duration)
         with self.session.applying():
             self._sync_widgets()
         if media:
@@ -228,16 +231,20 @@ class CutPanel(ctk.CTkFrame):
                 self.mpv_embed.load(media.path)
             except OSError as e:
                 self.app.log(f"[Cut] Failed to start mpv preview: {e}")
+            self.tl_player.poller.jumped(0.0)
         else:
             self.mpv_embed.stop()
 
     def _default_range(self) -> tuple[str, str]:
         return self._range_after([e for s, e in self._parsed_ranges() if e > 0])
 
-    def _range_after(self, existing: list[float]) -> tuple[str, str]:
-        # The spec's video, not the dropdown's: while switching, rows still belong to the one being left.
+    def _duration(self) -> float:
+        """Duration of the spec's video (not the dropdown's: while switching, rows still belong to the old one)."""
         media = next((v for v in self.videos if v.path == self.session.video), None) or self._current_video()
-        duration = media.duration if media else 0.0
+        return media.duration if media else 0.0
+
+    def _range_after(self, existing: list[float]) -> tuple[str, str]:
+        duration = self._duration()
         start = min(max(existing, default=0.0), duration)
         end = min(start + 5.0, duration)
         if end <= start:
@@ -258,41 +265,25 @@ class CutPanel(ctk.CTkFrame):
             ranges.append((s, e))
         return ranges
 
-    def _on_segments_change(self):
-        active = self.segment_list.selected_index or 0
-        self.timeline.set_ranges(self._parsed_ranges(), active_index=active)
-        self._persist()
-
-    def _on_fast_change(self):
-        active = self.fast_list.selected_index or 0
-        self.timeline.set_fast_ranges(self._parsed_ranges(self.fast_list), active_index=active)
-        self._persist()
-
     def _on_fast_option(self):
-        self._persist()
+        self._rows_changed()  # the speed is part of the block labels
 
     # ---- on-video badge + Simulate result (mpv script, see assets/mpv/vfast_ranges.lua) ----
     def _on_sim_toggle(self, *_):
         settings.set("cut_simulate", self.sim_var.get())
         self._schedule_push(0)
 
-    def _schedule_push(self, delay: int = 150):
-        """Debounced: every edit/drag lands here through _persist."""
+    def _schedule_push(self, delay: int = _PUSH_MS):
+        """Every edit and every mouse move of a drag lands here. A push already on its way is not put off (it reads
+        the rows when it fires), so the tag in the video keeps up with a drag that never pauses."""
         try:
             if self._push_job is not None:
+                if delay >= _PUSH_MS:
+                    return
                 self.after_cancel(self._push_job)
             self._push_job = self.after(delay, self._push_ranges)
         except tk.TclError:  # panel already destroyed
             self._push_job = None
-
-    def _effective_rows(self, duration: float):
-        """(remove rows, fast rows) exactly as Run uses them: with usable speed-up rows, a Remove list that is
-        only the untouched default row means 'nothing removed'."""
-        remove = self.segment_list.get_segments()
-        fast = self.fast_list.get_segments()
-        if parse_ranges(fast, duration) and remove == [self._range_after([])]:
-            remove = []
-        return remove, fast
 
     def _push_ranges(self):
         """Send the render's own plan to the player (badge always, simulation if switched on)."""
@@ -303,8 +294,7 @@ class CutPanel(ctk.CTkFrame):
         if not media or media.duration <= 0:
             self.mpv_embed.set_ranges(None, sim=False)
             return
-        remove, fast = self._effective_rows(media.duration)
-        plan = plan_segments(remove, fast, media.duration)
+        plan = plan_segments(self.segment_list.get_segments(), self.fast_list.get_segments(), media.duration)
         payload = ranges_payload(plan, media.duration, self._factor(), self.audio_var.get())
         self.mpv_embed.set_ranges(payload, sim=self.sim_var.get() and not self._sim_suspended)
 
@@ -347,13 +337,12 @@ class CutPanel(ctk.CTkFrame):
                 self.fast_list.set_row(len(self.fast_list.rows) - 1, "", "")
         self._set_factor_menu(self.session.spec["fast_factor"])
         self.audio_var.set(self.session.spec["fast_audio"])
-        self._on_fast_change()
-        if not self.segment_list.rows:
-            self.segment_list.add_row(*self._range_after([]))  # last: selects the Remove list
-        self._on_segments_change()
+        self.segment_list.clear_selection()  # nothing selected: a stray I / O / Delete key changes nothing
+        self.fast_list.clear_selection()
+        self._rows_changed()
 
     def _persist(self):
-        """widgets -> spec. A lone row still showing the default range is not worth saving."""
+        """widgets -> spec."""
         self._schedule_push()
         if self.session.video is None:
             return
@@ -361,8 +350,6 @@ class CutPanel(ctk.CTkFrame):
             rows = [list(r) for r in self.segment_list.get_segments()]
         except tk.TclError:
             return  # widgets already gone
-        if rows == [list(self._range_after([]))]:
-            rows = []
         fast = [list(r) for r in self.fast_list.get_segments()]
         self.session.update(ranges=rows, fast=fast, fast_factor=self.factor_menu.get().rstrip("x"),
                             fast_audio=self.audio_var.get())
@@ -417,10 +404,10 @@ class CutPanel(ctk.CTkFrame):
     def destroy(self):
         # Navigation destroys the panel: persist what is typed (an entry may not have lost focus yet).
         try:
-            if self._push_job is not None:
-                self.after_cancel(self._push_job)
-            self.nav.stop()
+            self.tl_player.stop()
             self._persist()
+            if self._push_job is not None:  # after _persist, which schedules one
+                self.after_cancel(self._push_job)
             self.session.flush()
         except Exception:
             pass
@@ -429,7 +416,7 @@ class CutPanel(ctk.CTkFrame):
     def _on_select(self, layer: str, idx: int):
         # one selected row in total: the other list drops its selection
         (self.fast_list if layer == "remove" else self.segment_list).clear_selection()
-        self.timeline.set_active(idx, layer)
+        self._refresh_timeline(reveal=True)
 
     # ---- jump to / preview a range ----
     def _preview_row(self, idx: int):
@@ -438,9 +425,9 @@ class CutPanel(ctk.CTkFrame):
             return
         media = self._current_video()
         self._suspend_sim()  # a removed range must play its removed frames
-        self.nav.preview(rows[idx][0], rows[idx][1], join=self.actions.join,
-                         duration=media.duration if media else 0.0)
-        if not self.nav.previewing:
+        self.tl_player.preview(rows[idx][0], rows[idx][1], join=self.actions.join,
+                               duration=media.duration if media else 0.0)
+        if not self.tl_player.nav.previewing:
             self._resume_sim()
 
     def _preview_fast_row(self, idx: int):
@@ -449,19 +436,74 @@ class CutPanel(ctk.CTkFrame):
             return
         media = self._current_video()
         self._suspend_sim()  # the preview sets its own speed
-        self.nav.preview(rows[idx][0], rows[idx][1], duration=media.duration if media else 0.0,
-                         speed=self._factor())
-        if not self.nav.previewing:
+        self.tl_player.preview(rows[idx][0], rows[idx][1], duration=media.duration if media else 0.0,
+                               speed=self._factor())
+        if not self.tl_player.nav.previewing:
             self._resume_sim()
 
     def _on_goto(self, idx: int, is_start: bool, seconds: float, explicit: bool):
         if explicit or self.actions.jump_on_focus:
-            self.nav.goto(seconds)
+            self.tl_player.goto(seconds)
 
-    def _on_timeline_change(self, layer, idx, start, end):
-        lst = self.fast_list if layer == "fast" else self.segment_list
-        lst.set_row(idx, format_duration(start), format_duration(end))
+    # ---- rows <-> timeline ----
+    def _list(self, track: int) -> SegmentRowList:
+        return self.fast_list if track == FAST else self.segment_list
+
+    def _selection(self):
+        """(track, row) of the one selected row, or None."""
+        return next(((k, self._list(k).selected_index) for k in (REMOVE, FAST)
+                     if self._list(k).selected_index is not None), None)
+
+    def _refresh_timeline(self, reveal: bool = False):
+        """rows -> timeline."""
+        speed = self.factor_menu.get()
+        self.timeline.set_rows([self.segment_list.get_segments(), self.fast_list.get_segments()], self._selection(),
+                               labels=lambda k, i: f"{i + 1} · {speed}" if k == FAST else str(i + 1))
+        if reveal and self._selection():
+            self.timeline.select_row(*self._selection())
+
+    def _rows_changed(self):
         self._persist()
+        self._refresh_timeline()
+
+    def _on_playhead(self, seconds):
+        try:
+            self.timeline.set_playhead(seconds)
+        except tk.TclError:  # an answer that arrived after the panel was destroyed
+            pass
+
+    def _on_timeline_select(self, track: int, row: int):
+        self._list(track).select(row)
+
+    def _on_timeline_change(self, track: int, row: int, start: float, end: float, final: bool):
+        self._list(track).set_row(row, format_duration(start), format_duration(end))
+        if final:
+            self._rows_changed()
+        else:  # while dragging only the fields and the tag in the video follow; the spec is written once
+            self._schedule_push()
+
+    def _on_timeline_add(self, track: int, seconds: float, end: float | None = None):
+        if end is None:
+            dur = self._duration()
+            seconds = min(seconds, max(dur - 0.1, 0.0))
+            end = min(seconds + _NEW_RANGE, dur)
+        self._list(track).add_row(format_duration(seconds), format_duration(end))
+
+    def _on_timeline_deselect(self):
+        self.segment_list.clear_selection()
+        self.fast_list.clear_selection()
+        self._refresh_timeline()
+
+    def _on_timeline_mark(self, track: int, row: int, is_start: bool):
+        self._apply_mpv_time("fast" if track == FAST else "remove", row, is_start)
+
+    def _on_timeline_delete(self, track: int, row: int):
+        lst = self._list(track)
+        before = len(lst.rows)
+        lst.request_delete(row)
+        if len(lst.rows) < before:  # no next row takes over: a held Delete key must not empty the list
+            lst.clear_selection()
+            self._refresh_timeline()
 
     def _apply_mpv_time(self, layer: str, idx: int, is_start: bool):
         if not self.mpv_embed.is_running():
@@ -481,8 +523,7 @@ class CutPanel(ctk.CTkFrame):
             else:
                 end_str = format_duration(seconds)
             lst.set_row(idx, start_str, end_str)
-            # set_row() doesn't fire on_change itself
-            (self._on_fast_change if layer == "fast" else self._on_segments_change)()
+            self._rows_changed()  # set_row() doesn't fire on_change itself
 
         self.mpv_embed.get_time_pos_async(on_result)
 
@@ -497,7 +538,7 @@ class CutPanel(ctk.CTkFrame):
             return
 
         duration = media.duration
-        segments, fast = self._effective_rows(duration)  # an untouched default Remove row is not a chosen range
+        segments, fast = self.segment_list.get_segments(), self.fast_list.get_segments()
         if not segments and not parse_ranges(fast, duration):
             self.app.log("[Cut] Add at least one range to remove or speed up.")
             return

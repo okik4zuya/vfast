@@ -70,6 +70,53 @@ class Base(unittest.TestCase):
         self.release(x1, y)
 
 
+class Cursor(Base):
+    def at(self, x):
+        self.c.event_generate("<Motion>", x=x, y=self.lane_y())
+        return str(self.c.cget("cursor"))
+
+    def test_resize_cursor_over_edges_only(self):
+        self.view.set_items([tg.Item(10, 20, "a"), tg.Item(40, 50, "b", resizable=False), tg.Item(60, 61, "c")])
+        arrow = "sb_h_double_arrow"
+        self.assertEqual([self.at(self.x(t)) for t in (5, 10, 15, 20, 30)], ["", arrow, "", arrow, ""])
+        self.assertEqual([self.at(self.x(t)) for t in (40, 50)], ["", ""])    # its left edge moves the whole block
+        self.assertEqual(self.at(self.x(60)), "")                             # too narrow for edges: moves
+
+    def test_stays_during_the_drag(self):
+        self.view.set_items([tg.Item(10, 20, "a")])
+        y = self.lane_y()
+        self.at(self.x(20))
+        self.press(self.x(20), y)
+        self.move(self.x(30), y)
+        self.assertEqual(str(self.c.cget("cursor")), "sb_h_double_arrow")
+        self.release(self.x(30), y)
+        self.assertEqual(self.at(self.x(25)), "")
+
+
+class Snapping(Base):
+    def test_slow_drag_does_not_stick_to_the_playhead_it_moves(self):
+        """The owner shows the dragged edge in the player, so the playhead follows the drag."""
+        v = self.view
+        v.on_seek = lambda t, f: v.set_playhead(t)
+        v.set_items([tg.Item(10, 20, "a")])
+        y, x0 = self.lane_y(), self.x(15)
+        self.press(x0, y)
+        starts = []
+        for px in range(1, 13):
+            self.move(x0 + px, y)
+            starts.append(round(v.items[0].start, 2))
+        self.release(x0 + 12, y)
+        self.assertEqual(starts[1:], [round(10 + px / 10, 2) for px in range(2, 13)])
+
+    def test_snaps_to_where_the_playhead_was(self):
+        v = self.view
+        v.on_seek = lambda t, f: v.set_playhead(t)
+        v.set_items([tg.Item(10, 20, "a")])
+        v.set_playhead(30.0)
+        self.drag(self.x(15), self.x(15) + 197, self.lane_y())
+        self.assertEqual(v.items[0].start, 30.0)
+
+
 class View(Base):
     def setUp(self):
         super().setUp()
@@ -197,6 +244,120 @@ class View(Base):
         st = style_of("suggested+over")
         self.assertEqual((st["fill"], st["width"], st["dash"]), ("", 3, (4, 3)))
         self.assertEqual(style_of("over", selected=True)["outline"], "#ffd43b")
+
+
+class RangeOptions(Base):
+    """What Trim / Cut / Overlay switch on: named tracks, click="point", open_resize, on_add_track."""
+
+    def make(self):
+        self.view = TimelineView(self.root, 100.0,
+                                 on_select=lambda i: self.events.append(("select", i)),
+                                 on_seek=lambda t, f: self.events.append(("seek", round(t, 3), f)),
+                                 on_edit=lambda i, s, e, f: self.events.append(
+                                     ("edit", i, round(s, 3), None if e is None else round(e, 3), f)),
+                                 on_add_at=lambda t: self.events.append(("add", round(t, 3))),
+                                 on_add_track=lambda k, t: self.events.append(("add_track", k, round(t, 3))),
+                                 click="point", open_resize=True)
+        self.view.pack(fill="x")
+        self.view.set_tracks(["Remove", "Speed-up"], max_lanes=2)
+
+    def setUp(self):
+        super().setUp()
+        self.view.set_items([tg.Item(10, 20, "a"), tg.Item(12, 30, "b", track=1), tg.Item(60, None, "c", track=1)],
+                            open_end=100)
+        self.root.update()
+
+    def edits(self):
+        return [e for e in self.events if e[0] == "edit"]
+
+    def click(self, x, y):
+        self.press(x, y)
+        self.release(x, y)
+
+    def test_tracks_keep_items_apart_and_names_in_gutter(self):
+        self.assertEqual(self.view.lanes, [0, 1, 1])            # a and b overlap in time, not in track
+        g = self.view._gutter
+        self.assertEqual([g.itemcget(i, "text") for i in g.find_all()], ["Remove", "Speed-up"])
+        self.assertEqual(self.view.vp.width, WIDTH - self.view.GUTTER_W)
+        self.assertEqual(g.winfo_height(), self.c.winfo_height())
+        self.assertEqual(g.winfo_y(), self.c.winfo_y())
+
+    def test_empty_tracks_stay_and_overlap_is_capped(self):
+        self.view.set_items([])
+        self.assertEqual(self.view._n_lanes(), 2)
+        self.view.set_items([tg.Item(0, 50), tg.Item(1, 50), tg.Item(2, 50), tg.Item(3, 9, track=1)])
+        self.assertEqual(self.view.lanes, [0, 1, 1, 2])
+        self.assertEqual([self.view.track_at(self.lane_y(r)) for r in range(3)], [0, 0, 1])
+        self.assertIsNone(self.view.track_at(5))
+        self.assertIsNone(self.view.track_at(self.view._minimap_y0() + 2))
+
+    def test_removing_tracks_removes_gutter(self):
+        self.view.set_tracks([])
+        self.root.update()
+        self.assertIsNone(self.view._gutter)
+        self.assertEqual(self.view.vp.width, WIDTH)
+
+    def test_click_block_seeks_to_the_clicked_moment(self):
+        x = self.x(15)
+        self.click(x, self.lane_y(0))
+        self.assertEqual(self.events[0], ("select", 0))
+        self.assertEqual(len(self.events), 2)
+        self.assertAlmostEqual(self.events[1][1], 15.0, delta=0.06)
+        self.assertTrue(self.events[1][2])
+        self.assertAlmostEqual(self.view.playhead, 15.0, delta=0.06)
+
+    def test_whole_video_block_still_lets_you_seek(self):
+        self.view.set_items([tg.Item(0, 100, "keep")])
+        self.click(self.x(73), self.lane_y(0))
+        self.assertAlmostEqual(self.events[-1][1], 73.0, delta=0.06)
+        self.assertEqual(self.edits(), [])
+        self.events.clear()
+        self.click(self.x(40), 5)                                # the ruler
+        self.assertEqual([e[0] for e in self.events], ["seek", "seek"])
+
+    def test_double_click_adds_in_the_right_track(self):
+        for row in (0, 1):
+            self.events.clear()
+            self.click(self.x(45), self.lane_y(row))
+            self.click(self.x(45), self.lane_y(row))
+            adds = [e for e in self.events if e[0].startswith("add")]
+            self.assertEqual([e[:2] for e in adds], [("add_track", row)])
+            time.sleep(0.6)                                       # or the next click counts as a triple
+        self.events.clear()
+        self.click(self.x(45), 5)
+        self.click(self.x(45), 5)
+        self.assertNotIn("add_track", [e[0] for e in self.events])
+
+    def test_open_end_can_be_dragged_and_put_back(self):
+        y = self.lane_y(1)
+        self.drag(self.x(100), self.x(80), y)
+        got = self.edits()[-1]
+        self.assertEqual((got[1], got[2], got[4]), (2, 60.0, True))
+        self.assertAlmostEqual(got[3], 80.0, delta=0.2)
+        self.view.set_items([tg.Item(60, None, "c", track=1)], open_end=100)
+        self.events.clear()
+        x = self.x(100)
+        self.press(x, y)
+        self.move(x - 200, y)
+        self.move(x, y)
+        self.release(x, y)
+        self.assertEqual(self.edits()[-1], ("edit", 0, 60.0, None, True))
+        self.assertTrue(all(e[1] is not None for e in self.events if e[0] == "seek"))
+
+    def test_edit_keeps_track_and_end_snaps_to_exact_video_end(self):
+        self.view.set_duration(100.013)
+        self.view.set_fps(30)
+        self.view.set_items([tg.Item(12, 30, "b", track=1, key="k")])
+        self.drag(self.x(30), self.x(100) + 30, self.lane_y(1))
+        self.assertEqual(self.view.items[0].end, 100.013)
+        self.assertEqual((self.view.items[0].track, self.view.items[0].key), (1, "k"))
+
+
+class OpenEndDefault(Base):
+    def test_voiceover_default_does_not_resize_open_items(self):
+        self.view.set_items([tg.Item(60, None, "c")], open_end=100)
+        self.drag(self.x(100), self.x(80), self.lane_y())
+        self.assertEqual([e for e in self.events if e[0] == "edit"][-1][3], None)
 
 
 # ---- CueTimeline -----------------------------------------------------------------------------------------

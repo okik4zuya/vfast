@@ -10,7 +10,7 @@ import math
 from dataclasses import dataclass, replace
 
 MIN_SPAN = 0.5          # never zoom in further than half a second across the whole width
-PAD = 10                # px left/right of the track (same as widgets/timeline.py)
+PAD = 10                # px left/right of the track
 
 
 @dataclass(frozen=True)
@@ -152,6 +152,7 @@ class Item:
     editable: bool = True
     resizable: bool = True
     key: object = None         # owner's id (cue id, row index)
+    track: int = 0             # named track (Cut: 0 = Remove, 1 = Speed-up); items only stack inside their track
 
 
 def item_end(item: Item, open_end: float) -> float:
@@ -176,6 +177,23 @@ def assign_lanes(items: list[Item], open_end: float = 0.0, gap: float = 0.0) -> 
     return lanes
 
 
+def track_rows(items: list[Item], n_tracks: int = 1, open_end: float = 0.0,
+               max_lanes: int = 4) -> tuple[list[int], list[int]]:
+    """(row per item, first row per track + the total row count as last entry). Every track has at least one row,
+    so an empty track stays visible; overlaps stack inside their own track, at most max_lanes deep (the rest
+    share the last row). An item with an unknown track goes to the nearest one."""
+    n = max(n_tracks, 1)
+    rows, first = [0] * len(items), [0]
+    track = [min(max(it.track, 0), n - 1) for it in items]
+    for k in range(n):
+        mine = [i for i in range(len(items)) if track[i] == k]
+        lanes = [min(lane, max_lanes - 1) for lane in assign_lanes([items[i] for i in mine], open_end)]
+        for i, lane in zip(mine, lanes):
+            rows[i] = first[k] + lane
+        first.append(first[k] + max(lanes, default=0) + 1)
+    return rows, first
+
+
 # ---- hit testing ---------------------------------------------------------------------------------
 @dataclass(frozen=True)
 class Hit:
@@ -184,10 +202,12 @@ class Hit:
 
 
 def hit_test(vp: Viewport, x: float, y: float, items: list[Item], lanes: list[int], lane_y0: float,
-             lane_h: float, open_end: float = 0.0, edge_px: float = 5.0, min_px: float = 3.0) -> Hit:
+             lane_h: float, open_end: float = 0.0, edge_px: float = 5.0, min_px: float = 3.0,
+             open_resize: bool = False) -> Hit:
     """What is under (x, y). Items drawn narrower than min_px are widened to min_px so a short cue on a zoomed
     out timeline can still be grabbed. Edges win over the body only when the block is wide enough to have a
-    body left between them (>= 3 x edge_px); the last-drawn (topmost, later) item wins on overlap."""
+    body left between them (>= 3 x edge_px); the last-drawn (topmost, later) item wins on overlap.
+    open_resize: the right edge of an open-ended item can be grabbed too (it gets an end by dragging it)."""
     for i in range(len(items) - 1, -1, -1):
         it = items[i]
         top = lane_y0 + lanes[i] * lane_h
@@ -202,7 +222,7 @@ def hit_test(vp: Viewport, x: float, y: float, items: list[Item], lanes: list[in
         if it.editable and x2 - x1 >= 3 * edge_px:
             if abs(x - x1) <= edge_px:
                 return Hit("left", i)
-            if it.resizable and it.end is not None and abs(x - x2) <= edge_px:
+            if it.resizable and (it.end is not None or open_resize) and abs(x - x2) <= edge_px:
                 return Hit("right", i)
         if x1 <= x <= x2:
             return Hit("body", i)

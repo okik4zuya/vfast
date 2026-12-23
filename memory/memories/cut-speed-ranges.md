@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T1
   created: 2026-12-09 12:12
-  updated: 2026-12-09 12:56
+  updated: 2026-12-23 06:07
 ---
 
 # Cut panel: speed-up ranges, auto-mark, split-at
@@ -313,3 +313,4 @@ are normal speed and no sentence start/end is clipped, and that A/V stay in sync
 - 2026-12-09 12:18: Revised at the user's request — added Phase 2 (on-video English status badge + Normal/Simulate playback modes, as an mpv Lua script because IPC is one-shot and polling would overshoot boundaries); Auto-mark -> Phase 3, split-at -> Phase 4; tests/risks/files updated.
 - 2026-12-09 12:39: Phase 1 implemented + verified headless (143 tests, screenshots); plan corrections and decisions A/B recorded in Status.
 - 2026-12-09 12:56: Phase 2 implemented (Lua badge + Simulate, one `vfast-state` message with ack), real-mpv tests, mpv_ipc event-line fix, screenshots; deviations recorded in the Phase 2 section.
+- 2026-12-23 06:07: Superseded: no default Remove row any more (decision B and the untouched-default-row notes no longer apply), `_effective_rows` removed, timeline moved to `RangeTimeline`, `widgets/timeline.py` deleted - [[timeline-migration]].

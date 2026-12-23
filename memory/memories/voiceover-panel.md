@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T1
   created: 2026-12-17 05:15
-  updated: 2026-12-17 11:51
+  updated: 2026-12-23 05:11
 ---
 
 # Voiceover panel (plan)
@@ -569,7 +569,7 @@ Budget colours: green <= 90 % of slot, yellow 90-100 %, red > 100 %, grey = no s
    registry + sidebar; per-cue preview prototype.
 5. Cutmap in the Cut render + `source_to_output` + suggestions + background lanes.
 6. End at / Fill span anchors, fit chips, holds with ripple + re-encode path.
-7. Migrate Trim to the generic timeline via a facade keeping `widgets/timeline.py`'s API
+7. **Superseded by [[timeline-migration]] (no facade).** Old text: Migrate Trim to the generic timeline via a facade keeping `widgets/timeline.py`'s API
    (`set_ranges`, `set_fast_ranges`, `set_active`, `on_change`, `on_change_layer`, `on_scrub`) so
    panel code does not change; existing Cut/Trim tests are the safety net. Then Cut (two layers,
    badge/Simulate untouched), then Overlay (adds a timeline next to its still-frame canvas;
@@ -584,6 +584,7 @@ Later/maybe: waveform in blocks; different voice per cue.
 - All "≈" numbers (words/s, lead time, hold/speed caps, merge threshold) are rules of thumb.
 
 ## Change log
+- 2026-12-23 05:11: Phase 7 superseded by [[timeline-migration]]; poller/nav glue moved to core/timeline_player.py.
 - 2026-12-17 11:51: Pointer: Recorded engine (R1+R2) built, see [[voiceover-engines]]; ElevenLabs Free cannot use Rangga via API.
 - 2026-12-17 05:15: Created from a design session in the YT Dosen Berarti project (strategy, fit
   ladder, anchor modes, text budget, layout, timeline architecture, cutmap suggestions, phases).

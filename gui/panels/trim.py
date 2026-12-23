@@ -10,9 +10,9 @@ from core import spec as specmod
 from core.media import list_videos, format_duration
 from core.trim import trim_video, bulk_trim, incomplete_rows
 from core.cut import parse_time
-from core.range_nav import RangeNav
+from core.timeline_player import TimelinePlayer
 from widgets.spec_bar import SpecBanner, ask_load_path, new_session, spec_menu
-from widgets.timeline import Timeline
+from widgets.range_timeline import RangeTimeline, TimelineBar
 from widgets.preview_options import PreviewOptions
 from widgets.segment_row_list import SegmentRowList
 from widgets.video_pane import VideoPane
@@ -25,12 +25,18 @@ _SPEED_TIERS = {
     "balanced": ("fast", 18),
     "high": ("slow", 16),
 }
+KEEP, CLIPS = 0, 1        # timeline tracks
+_NEW_CLIP = 5.0           # seconds, a clip added by double-click
 
 
 class TrimPanel(ctk.CTkFrame):
     """Same two-pane layout as CutPanel: embedded mpv preview on the left (`VideoPane`, which
     explains why it stays off any scrolling container), controls on the right. Times are taken from
-    the player with the ⏺ buttons beside Start/End instead of typing them or using a separate mpv."""
+    the player with the ⏺ buttons beside Start/End instead of typing them or using a separate mpv.
+
+    Below both panes, full width: the zoomable timeline with the tracks Keep (the Start/End fields) and Clips (the
+    bulk rows). One block is selected in total: a selected bulk row, otherwise Keep. The fields stay the data; the
+    timeline is redrawn from them (`_refresh_timeline`) and writes into them (`_on_timeline_change`)."""
 
     def __init__(self, parent, app: "App"):
         super().__init__(parent, fg_color="transparent")
@@ -40,20 +46,29 @@ class TrimPanel(ctk.CTkFrame):
         self.session = new_session(self, segspec.TrimSession)
         self._build()
         self._refresh_files()
+        self.tl_player.start()
 
     def _build(self):
         self.grid_rowconfigure(0, weight=1)
         self.grid_columnconfigure(0, weight=1)
         paned = tk.PanedWindow(self, orient="horizontal", sashwidth=6, sashrelief="raised",
                                bd=0, bg=self.winfo_toplevel().cget("bg"))
-        paned.grid(row=0, column=0, sticky="nsew", padx=16, pady=16)
+        paned.grid(row=0, column=0, sticky="nsew", padx=16, pady=(16, 6))
 
-        pane = VideoPane(paned, self._on_video_change,
-                         hint="⏺ beside Start/End takes the player's current time.")
+        pane = VideoPane(paned, self._on_video_change, controls=False)
         paned.add(pane, minsize=260, width=400, stretch="always")
         self.video_menu = pane.video_menu
         self.mpv_embed = pane.mpv_embed
-        self.nav = RangeNav(self.mpv_embed, self.after, self.after_cancel, log=self.app.log, tag="Trim")
+        self.tl_player = TimelinePlayer(self.mpv_embed, self.after, self.after_cancel, self._on_playhead,
+                                        log=self.app.log, tag="Trim")
+        self.timeline = RangeTimeline(self, ["Keep", "Clips"], ["", "clip"], add_tracks={CLIPS},
+                                      on_select=self._on_timeline_select, on_seek=self.tl_player.seek,
+                                      on_change=self._on_timeline_change, on_add=self._on_timeline_add,
+                                      on_mark=self._on_timeline_mark, on_delete=self._on_timeline_delete,
+                                      names=["Keep", "Clip"])
+        self.mpv_embed.bind_keys(self.timeline.canvas)
+        self.timeline.grid(row=1, column=0, sticky="ew", padx=16)
+        TimelineBar(self, self.timeline).grid(row=2, column=0, sticky="ew", padx=16, pady=(4, 10))
 
         right = ctk.CTkScrollableFrame(paned, fg_color="transparent")
         right.grid_columnconfigure(0, weight=1)
@@ -68,10 +83,6 @@ class TrimPanel(ctk.CTkFrame):
         self.banner = SpecBanner(right, on_keep=self._keep_spec)
         self.banner.grid(row=1, column=0, sticky="ew", pady=(0, 6))
         self.banner.grid_remove()
-
-        self.timeline = Timeline(right, mode="single", on_change=self._on_timeline_change,
-                             on_scrub=self.nav.scrub)
-        self.timeline.grid(row=2, column=0, pady=(0, 6), sticky="ew")
 
         fields = ctk.CTkFrame(right, fg_color="transparent")
         fields.grid(row=3, column=0, sticky="w")
@@ -106,7 +117,8 @@ class TrimPanel(ctk.CTkFrame):
         # --- Bulk trim ---
         ctk.CTkLabel(right, text="Bulk Trim (multiple clips)", font=ctk.CTkFont(size=14, weight="bold")).grid(
             row=8, column=0, pady=(20, 4), sticky="w")
-        self.segment_list = SegmentRowList(right, on_capture=self._capture_row, on_change=self._persist,
+        self.segment_list = SegmentRowList(right, on_capture=self._capture_row, on_change=self._rows_changed,
+                                           on_select=lambda i: self._refresh_timeline(reveal=True),
                                            on_goto=self._on_row_goto, on_preview=self._preview_row)
         self.segment_list.grid(row=9, column=0, sticky="ew")
         ctk.CTkButton(right, text="Run Bulk Trim", command=self._run_bulk).grid(
@@ -119,7 +131,7 @@ class TrimPanel(ctk.CTkFrame):
         entry.grid(row=row, column=1, padx=(0, 4), pady=2)
         entry.bind("<FocusOut>", lambda e: self._on_field_change())
         entry.bind("<Return>", lambda e: self._on_field_change())
-        entry.bind("<FocusIn>", lambda e: self._goto_field(entry, False), add="+")
+        entry.bind("<FocusIn>", lambda e: self._on_field_focus(entry), add="+")
         entry.bind("<Return>", lambda e: self._goto_field(entry, True), add="+")
         ctk.CTkButton(parent, text="⏺", width=28,
                       command=lambda: self._capture_single(is_start)).grid(row=row, column=2, pady=2)
@@ -141,12 +153,12 @@ class TrimPanel(ctk.CTkFrame):
         return media
 
     def _on_video_change(self):
-        self.nav.stop()
+        self.tl_player.stop_preview()
         self._persist()  # whatever is typed belongs to the video being left
         media = self._current_video()
         duration = media.duration if media else 0.0
         self.session.switch_video(media.path if media else None)
-        self.timeline.set_duration(duration)
+        self.timeline.load_video(media.path if media else None, duration)
         with self.session.applying():
             self._sync_widgets(duration)
         if media:
@@ -163,6 +175,7 @@ class TrimPanel(ctk.CTkFrame):
                 self.mpv_embed.load(media.path)
             except OSError as e:
                 self.app.log(f"[Trim] Failed to start mpv preview: {e}")
+            self.tl_player.poller.jumped(0.0)
         else:
             self.mpv_embed.stop()
 
@@ -183,19 +196,12 @@ class TrimPanel(ctk.CTkFrame):
         spec = self.session.spec
         self._set_entry(self.start_entry, spec["start"] or format_duration(0.0))
         self._set_entry(self.end_entry, spec["end"] or format_duration(duration))
-        try:
-            start, end = parse_time(self.start_entry.get()), parse_time(self.end_entry.get())
-        except ValueError:
-            start, end = 0.0, duration
-        if end > start:
-            self.timeline.set_range(start, end)
-        else:
-            self.timeline.set_range(0.0, duration)
         self.segment_list.clear()
         for s, e in spec["bulk"]:
             self.segment_list.add_row(s, e)
             if not s and not e:  # add_row would leave an empty pair as is, but keep it explicit
                 self.segment_list.set_row(len(self.segment_list.rows) - 1, "", "")
+        self._refresh_timeline()
 
     def _persist(self):
         """widgets -> spec. Start at 0 / end at the video's end are stored as "" (= whole video)."""
@@ -270,7 +276,7 @@ class TrimPanel(ctk.CTkFrame):
     def destroy(self):
         # Navigation destroys the panel: persist what is typed (an entry may not have lost focus yet).
         try:
-            self.nav.stop()
+            self.tl_player.stop()
             self._persist()
             self.session.flush()
         except Exception:
@@ -284,19 +290,23 @@ class TrimPanel(ctk.CTkFrame):
         except ValueError:
             return
         if explicit or self.actions.jump_on_focus:
-            self.nav.goto(seconds)
+            self.tl_player.goto(seconds)
+
+    def _on_field_focus(self, entry):
+        self._select_keep()              # the Start/End fields are the Keep block
+        self._goto_field(entry, False)
 
     def _preview_single(self):
-        self.nav.preview(self.start_entry.get(), self.end_entry.get())
+        self.tl_player.preview(self.start_entry.get(), self.end_entry.get())
 
     def _preview_row(self, idx: int):
         rows = self.segment_list.get_segments()
         if idx < len(rows):
-            self.nav.preview(rows[idx][0], rows[idx][1])
+            self.tl_player.preview(rows[idx][0], rows[idx][1])
 
     def _on_row_goto(self, idx: int, is_start: bool, seconds: float, explicit: bool):
         if explicit or self.actions.jump_on_focus:
-            self.nav.goto(seconds)
+            self.tl_player.goto(seconds)
 
     # ---- time capture ----
     def _capture(self, apply):
@@ -325,30 +335,78 @@ class TrimPanel(ctk.CTkFrame):
 
     def _capture_row(self, idx: int, is_start: bool):
         def apply(seconds):
+            if idx >= len(self.segment_list.rows):
+                return                   # deleted while mpv was answering
             start, end = self.segment_list.get_segments()[idx]
             s = format_duration(seconds)
             self.segment_list.set_row(idx, s if is_start else start, end if is_start else s)
-            self._persist()  # set_row() doesn't notify
+            self._rows_changed()  # set_row() doesn't notify
 
         self._capture(apply)
 
-    # ---- sync ----
-    def _on_timeline_change(self, idx, start, end):
-        self.start_entry.delete(0, "end")
-        self.start_entry.insert(0, format_duration(start))
-        self.end_entry.delete(0, "end")
-        self.end_entry.insert(0, format_duration(end))
+    # ---- fields <-> timeline ----
+    def _selection(self) -> tuple[int, int]:
+        """The selected bulk row, otherwise Keep."""
+        i = self.segment_list.selected_index
+        return (KEEP, 0) if i is None else (CLIPS, i)
+
+    def _refresh_timeline(self, reveal: bool = False):
+        """fields -> timeline."""
+        self.timeline.set_rows([[(self.start_entry.get(), self.end_entry.get())], self.segment_list.get_segments()],
+                               self._selection(), labels=lambda k, i: "Keep" if k == KEEP else str(i + 1))
+        if reveal:
+            self.timeline.select_row(*self._selection())
+
+    def _select_keep(self):
+        self.segment_list.clear_selection()
+        self._refresh_timeline(reveal=True)
+
+    def _rows_changed(self):
         self._persist()
+        self._refresh_timeline()
 
     def _on_field_change(self):
-        self._persist()
+        self._rows_changed()
+
+    def _on_playhead(self, seconds):
         try:
-            start = parse_time(self.start_entry.get())
-            end = parse_time(self.end_entry.get())
-        except ValueError:
-            return
-        if end > start:
-            self.timeline.set_range(start, end)
+            self.timeline.set_playhead(seconds)
+        except tk.TclError:              # an answer that arrived after the panel was destroyed
+            pass
+
+    def _on_timeline_select(self, track: int, row: int):
+        if track == CLIPS:
+            self.segment_list.select(row)
+        else:
+            self._select_keep()
+
+    def _on_timeline_change(self, track: int, row: int, start: float, end: float, final: bool):
+        start_text, end_text = format_duration(start), format_duration(end)
+        if track == CLIPS:
+            self.segment_list.set_row(row, start_text, end_text)
+        else:
+            self._set_entry(self.start_entry, start_text)
+            self._set_entry(self.end_entry, end_text)
+        if final:                        # while dragging only the fields follow; the spec is written once
+            self._rows_changed()
+
+    def _on_timeline_add(self, track: int, seconds: float, end: float | None = None):
+        if end is None:
+            dur = self._duration()
+            seconds = min(seconds, max(dur - 0.1, 0.0))
+            end = min(seconds + _NEW_CLIP, dur)
+        self.segment_list.add_row(format_duration(seconds), format_duration(end))
+        self.segment_list.select(len(self.segment_list.rows) - 1)
+
+    def _on_timeline_mark(self, track: int, row: int, is_start: bool):
+        if track == CLIPS:
+            self._capture_row(row, is_start)
+        else:
+            self._capture_single(is_start)
+
+    def _on_timeline_delete(self, track: int, row: int):
+        if track == CLIPS:               # Keep always exists; Spec > Reset puts it back to the whole video
+            self.segment_list.request_delete(row)
 
     # ---- run ----
     def _run_single(self):

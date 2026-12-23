@@ -5,18 +5,20 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-17 12:18
+  updated: 2026-12-23 11:56
 ---
 
 # vfast — Status
 
 ## Current state
 
-**2026-12-17 12:18. HEAD ce7bc77 (voiceover panel committed), gui/VERSION 0.1.2. Uncommitted: embedded-mpv mouse fix.**
-- Embedded mpv mouse input FIXED: mpv creates its --wid window WS_DISABLED, so clicks never reached it; MpvEmbed now
-  enables it, click video = play/pause (YouTube-style), OSC buttons/seekbar clickable, Tk keeps keyboard focus via IPC
-  `vfast-click`. Real-click tested on a test window + 3 real-mpv tests, suite 369 OK. **Next: user restarts vfast and
-  tries it in the app, then commit** - [[cut-panel-mpv-embed]].
+**2026-12-23 11:56. HEAD 003fce5, gui/VERSION 0.1.2. Uncommitted: timeline migration phases 1-3 and the additions below.**
+- Timeline migration: phases 1 (foundation), 2 (Trim) and 3 (Cut) of 4 done; Cut starts empty. Added on the user's request: player
+  keys on the timeline, <-> cursor over block edges, Start / End flag on the red playhead (Cut + Trim).
+- Transport buttons and hint texts removed in Cut, Trim, Voiceover on the user's request; 446 tests, one failed once in the full run (OK alone).
+- **vfast Editor: detailed plan written, nothing built** (separate app, current GUI stays) - [[vfast-editor]].
+- **Next: the user click-tests Cut and Trim (list in [[todo-list]]), then commit, then editor phase 1 after their yes.**
+- On hold, covered by the editor: timeline phase 4 (Overlay), overlay inside the Cut render - [[timeline-migration]].
 - Voiceover: phases 0-4 of 7 + Recorded R1/R2 done; user picks the TTS route; R3 click-tests - [[voiceover-engines]].
 - Cut speed-up ranges: Phases 1-2 of 4 done, not click-tested; Phase 3 waits for the user - [[cut-speed-ranges]].
 - Denoise presets: user still has to listen - [[denoise-voice-presets]].
@@ -24,6 +26,9 @@ metadata:
 
 ## Archive
 
+- 2026-12-23 08:21: session end - phase 3 (Cut), then player keys, resize cursor and playhead flag; click-tests open - [[timeline-migration]].
+- 2026-12-23 06:09: Cut moved onto the shared timeline, old widget deleted, Trim playhead and slow-drag bugs fixed - [[timeline-migration]].
+- 2026-12-23 05:37: session end - Voiceover timeline made shared (tracks, TimelinePlayer) and Trim moved onto it; render merge pending - [[timeline-migration]].
 - 2026-12-17 12:18: session end - embedded mpv mouse input fixed (WS_DISABLED window enabled, click-to-pause, OSC clickable, focus via IPC) - [[cut-panel-mpv-embed]].
 - 2026-12-17 11:51: session end - voice sources decided (D23-D27), Recorded engine R1+R2 built, first real take OK, ElevenLabs Free/library-voice limit confirmed - [[voiceover-engines]].
 - 2026-12-17 11:35: Recorded engine R2 (panel) built and tested - [[voiceover-engines]].
