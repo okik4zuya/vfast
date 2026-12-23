@@ -7,6 +7,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
+from core import clipedit as ce
 from core import clipspec as cs
 from core.clip_render import probe_media
 from core.edit_render import RenderError
@@ -22,10 +23,19 @@ from editor.layout import Layout
 from editor.recording import Mics, Recording
 from editor.render_job import RenderJob
 from editor.still import Still, active, grab_final
+from editor.waves import Waves
 
 VIDEOS = [("Videos", "*.mp4 *.mkv *.mov *.m4v *.webm *.avi"), ("All files", "*.*")]
 IMAGES = [("Images", "*.png *.jpg *.jpeg *.webp *.bmp"), ("All files", "*.*")]
 PUSH_MS = 120             # the preview follows a change this fast
+
+
+def went_along(res: ce.Change) -> str:
+    """What a copy took with it and what it left, for the user."""
+    said = [f"{res.overlays} overlay{'s' if res.overlays > 1 else ''} came along"] if res.overlays else []
+    said += [f"{res.cues} cue{'s' if res.cues > 1 else ''} did not (voice is not copied)"] if res.cues else []
+    said += [f"{res.left} overlay{'s' if res.left > 1 else ''} left out: there are too many"] if res.left else []
+    return (", ".join(said) + ".") if said else ""
 
 
 class Workspace(Layout):
@@ -46,11 +56,14 @@ class Workspace(Layout):
         self.eleven = Eleven(model, post, self._voice_changed, self._ask_generate)
         self.cue_player = CuePlayer(self.embed, post, self._voice_changed)
         self.rec = Recording(model, post, self.after, self.after_cancel, self.cue_player, self._voice_changed)
+        self.waves = Waves(post, self.timeline.wave_ready)
+        self.timeline.wave = self.waves.get
         src = model.source
         self.stage.set_video_size(src.width, src.height)
         self.timeline.set_fps(float(src.fps))
         model.on_change, model.on_select, model.on_saved = self._changed, self._selected, self.refresh_header
         self.timeline.refresh()
+        self._follow_waves()
         self.show_selected()
         self.t = self._on_frame(min(recent.position(src.path), max(model.total - 0.5, 0.0)))
         self.timeline.set_playhead(self.t)
@@ -60,7 +73,7 @@ class Workspace(Layout):
     def _load_player(self):
         self._load_job = None
         try:
-            self.embed.start(("--video-rotate=no",) if self.model.source.rotation else ())
+            self.embed.start(("--video-rotate=no",))          # editor/preview.fit does it, per clip
         except OSError as exc:
             self.toast(f"The player could not be started: {exc}")
             return
@@ -168,6 +181,11 @@ class Workspace(Layout):
         else:
             self._push_soon()
         self._sync_still()
+        self._follow_waves()
+
+    def _follow_waves(self):
+        m = self.model
+        self.waves.follow(m.video, [m.media[p.clip.file] for p in m.seq.items], m.writable and not cs.is_default_edit(m.spec))
 
     def _selected(self):
         self._sync_still()
@@ -213,7 +231,9 @@ class Workspace(Layout):
             return
 
         def do(t):
-            if self.model.selected == key and not self.model.mark(*key, is_start, t):
+            if len(self.model.selected_clips) > 1:
+                self.toast("Select only one clip for that.")
+            elif self.model.selected == key and not self.model.mark(*key, is_start, t):
                 self.toast({"voice": "A cue has only a Start.", "clips": "Go to a moment inside this clip first."}.get(
                     key[0], "Start must be before End."))
         self.with_playhead(do)
@@ -228,8 +248,62 @@ class Workspace(Layout):
     def delete_selected(self):
         if self.model.selected == ("voice", self.rec.cue) and self.rec.busy:
             self.toast("Stop the recording first.")
+        elif self.model.selected_clips:
+            self.toast(self.model.delete_clips(self.model.selected_clips))
         elif self.model.selected:
             self.toast(self.model.delete(*self.model.selected))
+
+    # ---- arranging clips --------------------------------------------------------------------------------------------
+    def _have_clips(self) -> bool:
+        if not self.model.selected_clips:
+            self.toast("Select a clip first.")
+        return bool(self.model.selected_clips)
+
+    def nudge(self, step: int):
+        if self._have_clips() and not self.model.nudge(step):
+            self.toast("There is no clip before it." if step < 0 else "There is no clip after it.")
+
+    def copy_clips(self):
+        if self._have_clips():
+            n = self.model.copy_clips()
+            self.toast(f"{n} clips copied. Ctrl+V puts them at the playhead." if n > 1 else "Copied. Ctrl+V puts it at the playhead.")
+
+    def paste_clips(self):
+        """The playhead goes behind them, so pasting again goes on from there."""
+        if not self.model.can_paste:
+            self.toast("Nothing is copied yet: select a clip and press Ctrl+C.")
+            return
+
+        def do(t):
+            res = self.model.paste(t)
+            if res.changed:
+                self.seek(self.model.span("clips", res.ids[-1])[1])
+                self.toast(went_along(res))
+            else:
+                self.toast("There are too many clips.")
+        self.end_move()
+        self.with_playhead(do)
+
+    def copy_to_start(self):
+        if not self._have_clips():
+            return
+        res = self.model.copy_to_start()
+        self.toast(f"Copied to the start. {went_along(res)}" if res.changed else "There are too many clips.")
+
+    def add_video(self):
+        """The whole of another file at the playhead; it is trimmed there like every clip."""
+        self._ask_video("Add a video", self._insert)
+
+    def _insert(self, m):
+        def do(t):
+            res = self.model.insert(m, t)
+            if res.changed:
+                self.seek(self.model.span("clips", res.ids[0])[0])
+                self.toast("" if m.has_audio else f"{os.path.basename(m.path)} has no sound.")
+            else:
+                self.toast("There are too many clips.")
+        self.end_move()
+        self.with_playhead(do)
 
     def undo(self):
         self.page.commit()
@@ -327,7 +401,14 @@ class Workspace(Layout):
 
     def _choose_file(self, file_id: str):
         """Another place or name for a file of the edit that is gone."""
-        path = filedialog.askopenfilename(parent=self.winfo_toplevel(), title="Choose the file again", filetypes=VIDEOS)
+        def found(m):
+            if any(f["id"] == file_id for f in self.model.spec["files"]):
+                self.model.relink(file_id, m)
+        self._ask_video("Choose the file again", found)
+
+    def _ask_video(self, title: str, use):
+        """use(media) when the file can be read; that is found out in a thread."""
+        path = filedialog.askopenfilename(parent=self.winfo_toplevel(), title=title, filetypes=VIDEOS)
         if not path:
             return
         video = self.model.video
@@ -340,12 +421,12 @@ class Workspace(Layout):
             self.post(lambda: done(m, why))
 
         def done(m, why):
-            if self.model.video != video or not any(f["id"] == file_id for f in self.model.spec["files"]):
+            if self.model.video != video:
                 return
             if m is None:
                 self.toast(f"{os.path.basename(path)} cannot be used: {why}")
             else:
-                self.model.relink(file_id, m)
+                use(m)
         threading.Thread(target=work, daemon=True).start()
 
     def discard(self, w):
@@ -453,6 +534,8 @@ class Workspace(Layout):
         self.seek(max(self.model.total - self.model.frame, 0.0))
 
     def escape(self):
+        if self.timeline.cancel_drag():
+            return
         if self.moving:
             self.end_move()
         else:
@@ -516,6 +599,7 @@ class Workspace(Layout):
         self.job.on_change = lambda: None
         self.eleven.closed = True
         self.cue_player.close()
+        self.waves.close()
         self.player.stop()
         recent.remember(self.model.video, self.t)
         self.model.on_change = self.model.on_select = self.model.on_saved = lambda: None

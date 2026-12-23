@@ -14,7 +14,14 @@ BACKS = {"None": None, "Dark": "black@0.6", "Black": "black", "White": "white"}
 class OverlayPage(BlockPage):
     def options(self):
         getattr(self, "_" + self.data["type"])()
-        self.heading("Position in the video")
+        self.order = theme.label(self, "Order", muted=True)
+        self.stack = self.row()
+        self.back_button = theme.button(self.stack, "Send backward", lambda: self.model.restack(self.row_id, -1), "soft")
+        self.front_button = theme.button(self.stack, "Bring forward", lambda: self.model.restack(self.row_id, 1), "soft")
+        for b in (self.back_button, self.front_button):
+            b.pack(side="left", expand=True, fill="x", padx=(0, 4))
+        self.where = theme.label(self, "Position in the video", muted=True)
+        self.where.pack(fill="x", pady=(10, 2))
         self.move = theme.button(self, "Move on the video", self.ws.toggle_move, "soft")
         self.move.pack(fill="x", pady=(2, 4))
         keys = ("x", "y", "w", "h") if self.data["type"] == "blur" else ("x", "y", "w") if self.data["type"] == "image" else ("x", "y")
@@ -108,6 +115,14 @@ class OverlayPage(BlockPage):
         if not fx:
             return
         super().sync()
+        can = [self.model.can_restack(self.row_id, s) for s in (-1, 1)]
+        for w in (self.order, self.stack):
+            w.pack_forget()
+        if any(can):                                   # only where another overlay is on at the same time
+            self.order.pack(fill="x", pady=(10, 2), before=self.where)
+            self.stack.pack(fill="x", before=self.where)
+        for b, yes in zip((self.back_button, self.front_button), can):
+            b.configure(state="normal" if yes else "disabled")
         self.move.configure(text="Done moving" if self.ws.moving else "Move on the video")
         if fx["type"] == "text":
             text = str(fx.get("text") or "")

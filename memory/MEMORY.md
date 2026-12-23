@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-23 21:11
+  updated: 2026-12-23 22:41
 ---
 
 # vfast — Memory Index
@@ -30,10 +30,11 @@ metadata:
 - [voiceover-engines.md](memories/voiceover-engines.md) — voice sources compared (sourced 2026-12-17); ElevenLabs + Recorded + edge-tts; Recorded R1+R2 built, E1-E3 planned
 - [timeline-migration.md](memories/timeline-migration.md) — Trim/Cut/Overlay onto the new timeline: plan, shared interactions, phases 1-3 (Trim, Cut) done; pending render-merge idea
 - [vfast-editor.md](memories/vfast-editor.md) — vfast Editor, separate one-timeline app: phases 1-3 built (engine, window, voice), rules of the run, plan; later phases in vfast-editor-clips
-- [vfast-editor-clips.md](memories/vfast-editor-clips.md) — vfast Editor on a clip timeline: phases 4-6 as built (EDL preview, clip engine, window), handoff to phase 7
+- [vfast-editor-clips.md](memories/vfast-editor-clips.md) — vfast Editor on a clip timeline: phases 4-7 as built (EDL preview, clip engine, window, arranging), handoff to phase 8
 
 ## Change log
 
+- 2026-12-23 22:41: [[vfast-editor-clips]] line: phase 7 done.
 - 2026-12-23 21:11: [[vfast-editor-clips]] line: phase 6 done.
 - 2026-12-23 19:30: [[vfast-editor-clips]] line: phase 4 done.
 - 2026-12-23 14:47: Added [[vfast-editor-clips]].

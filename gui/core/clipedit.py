@@ -28,6 +28,8 @@ class Change:
     cues: int = 0                # delete: cues that lost their clip; copy: cues that were not copied
     overlays: int = 0            # delete: overlays that are gone; copy: overlays made
     file: str = ""               # insert: the id of the file (its Media goes into the caller's table)
+    left: int = 0                # paste: overlays that did not fit into the edit any more
+    files: dict = field(default_factory=dict)        # paste: new file id -> its id in the Clipping
 
 
 def _start(spec: dict, seq: Sequence) -> dict:
@@ -124,44 +126,74 @@ def move(spec: dict, seq: Sequence, ids, index: int) -> Change:
 
 
 def make_room(spec: dict, seq: Sequence, t: float) -> tuple[dict, int]:
-    """(spec, index) for something new at final second t; a clip in the way is split."""
+    """(spec, index) for something new at final second t; a clip in the way is split. On the very last frame (the End key)
+    it goes behind the video, not before that frame."""
     at = round(t * float(seq.fps))
+    if at >= max(seq.frames - 1, 1):
+        return _start(spec, seq), len(seq.items)
     res = split(spec, seq, t)
     if res.changed:
         return res.spec, next(k for k, c in enumerate(res.spec["clips"]) if c["id"] == res.ids[0])
     return _start(spec, seq), sum(p.out < at for p in seq.items)
 
 
-def copy(spec: dict, seq: Sequence, ids, t: float | None = None) -> Change:
-    """Copies of the clips at final second t; t None = "Copy to start", after the copies already made that way."""
-    chosen = [_copy.deepcopy(c) for c in _start(spec, seq)["clips"] if c["id"] in set(ids)]
-    if not chosen or len(seq.items) + len(chosen) >= cs.MAX_CLIPS:
+@dataclass
+class Clipping:
+    """Clips as they were when they were copied: what happens to the originals afterwards does not matter."""
+    clips: list[dict]
+    overlay: list[dict]          # whole overlays, with the parts on these clips only
+    files: list[dict]
+    cues: int                    # cues heard in these clips; they are not copied
+
+
+def take(spec: dict, seq: Sequence, ids) -> Clipping:
+    old, ids = _start(spec, seq), set(ids)
+    clips = [c for c in old["clips"] if c["id"] in ids]
+    overlay = [dict(fx, parts=parts) for fx in old["overlay"] if (parts := [p for p in fx["parts"] if p["clip"] in ids])]
+    used = {c["file"] for c in clips}
+    return Clipping(clips, overlay, [f for f in old["files"] if f["id"] in used],
+                    sum(c["on"] in ids and cs.cue_start(c, seq) is not None for c in old["voice"]["cues"]))
+
+
+def paste(spec: dict, seq: Sequence, what: Clipping, t: float | None = None) -> Change:
+    """Independent copies at final second t; t None = "Copy to start", after the copies already made that way."""
+    if not what.clips or len(seq.items) + len(what.clips) >= cs.MAX_CLIPS:
         return Change(spec, changed=False)
-    # taken from the edit as it is: make_room may split the very clip that is copied
-    looks = [(fx["id"], [dict(p) for p in fx["parts"]]) for fx in spec["overlay"]]
     if t is None:
         new = _start(spec, seq)
         index = next((k for k, c in enumerate(new["clips"]) if not c.get("lead")), len(new["clips"]))
     else:
         new, index = make_room(spec, seq, t)
+    file_of, brought = {}, {}
+    for f in what.files:                               # its file may be out of the edit by now, its id even given to another
+        same = next((x["id"] for x in new["files"] if x["path"] == f["path"]), "")
+        file_of[f["id"]] = same or cs.next_id(new["files"], "files")
+        if not same:
+            new["files"].append(dict(_copy.deepcopy(f), id=file_of[f["id"]]))
+            brought[file_of[f["id"]]] = f["id"]
     twin = {}
-    for k, c in enumerate(chosen):
-        twin[c["id"]] = cs.next_id(new["clips"], "clips")
-        c["id"] = twin[c["id"]]
+    for k, old in enumerate(what.clips):
+        c = dict(old, id=cs.next_id(new["clips"], "clips"), file=file_of[old["file"]])
+        twin[old["id"]] = c["id"]
         c.pop("lead", None)
         if t is None:
             c["lead"] = True
         new["clips"].insert(index + k, c)
     made = 0
-    for fx_id, parts in looks:
-        parts = [dict(p, clip=twin[p["clip"]]) for p in parts if p["clip"] in twin]
-        if parts and len(new["overlay"]) < cs.v1.MAX_OVERLAYS:
-            k = next(i for i, fx in enumerate(new["overlay"]) if fx["id"] == fx_id)
-            new["overlay"].insert(k + 1, {**_copy.deepcopy(new["overlay"][k]), "id": cs.next_id(new["overlay"], "overlay"),
-                                          "parts": parts})
-            made += 1
-    return Change(new, list(twin.values()), overlays=made,
-                  cues=sum(c["on"] in twin and cs.cue_start(c, seq) is not None for c in spec["voice"]["cues"]))
+    for old in what.overlay:
+        if len(new["overlay"]) >= cs.v1.MAX_OVERLAYS:
+            break
+        # just above the one it was copied from; when that is gone, on top
+        k = next((i for i, fx in enumerate(new["overlay"]) if fx["id"] == old["id"]), len(new["overlay"]) - 1)
+        new["overlay"].insert(k + 1, {**_copy.deepcopy(old), "id": cs.next_id(new["overlay"], "overlay"),
+                                      "parts": [dict(p, clip=twin[p["clip"]]) for p in old["parts"]]})
+        made += 1
+    return Change(new, list(twin.values()), overlays=made, cues=what.cues, left=len(what.overlay) - made, files=brought)
+
+
+def copy(spec: dict, seq: Sequence, ids, t: float | None = None) -> Change:
+    """take() and paste() in one."""
+    return paste(spec, seq, take(spec, seq, ids), t)
 
 
 # ---- other files ----------------------------------------------------------------------------------------------------
@@ -227,6 +259,23 @@ def set_overlay_span(spec: dict, seq: Sequence, overlay_id: str, start: float, e
     if not parts:
         return Change(spec, changed=False)
     fx["parts"] = parts
+    return Change(new)
+
+
+def _over(a: list[tuple[int, int]], b: list[tuple[int, int]]) -> bool:
+    return any(x0 < y1 and y0 < x1 for x0, x1 in a for y0, y1 in b)
+
+
+def restack(spec: dict, seq: Sequence, overlay_id: str, step: int) -> Change:
+    """step 1: in front of the next overlay that is on at the same time, -1: behind it. So every step can be seen."""
+    rows = spec["overlay"]
+    i = next(k for k, fx in enumerate(rows) if fx["id"] == overlay_id)
+    mine = cs.visible(rows[i], seq)
+    to = next((k for k in (range(i + 1, len(rows)) if step > 0 else range(i - 1, -1, -1)) if _over(mine, cs.visible(rows[k], seq))), None)
+    if to is None:
+        return Change(spec, changed=False)
+    new = _start(spec, seq)
+    new["overlay"].insert(to, new["overlay"].pop(i))
     return Change(new)
 
 

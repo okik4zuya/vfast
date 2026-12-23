@@ -6,7 +6,7 @@ import customtkinter as ctk
 
 from editor import theme
 from editor.edit_timeline import EditTimeline
-from editor.inspector.clip import ClipPage
+from editor.inspector.clip import ClipPage, ClipsPage
 from editor.inspector.overlay import OverlayPage
 from editor.inspector.project import AboutPage, ProjectPage, ShortcutsPage
 from editor.inspector.render import RenderPage
@@ -79,6 +79,8 @@ class Layout(ctk.CTkFrame):
         theme.button(bar, "Delete", self.delete_selected).pack(side="left")
         ctk.CTkFrame(bar, fg_color=theme.LINE, width=1, height=18, corner_radius=0).pack(side="left", padx=10)
         theme.label(bar, "Add", muted=True).pack(side="left", padx=(0, 6))
+        self.video_button = theme.button(bar, "Video…", self.add_video)
+        self.video_button.pack(side="left")
         self.overlay_button = theme.button(bar, "Overlay ▾", lambda: self.popup_overlay(None))
         self.overlay_button.pack(side="left")
         theme.button(bar, "Voice", lambda: self.add_here("voice")).pack(side="left")
@@ -127,7 +129,12 @@ class Layout(ctk.CTkFrame):
 
     def show_selected(self):
         key = self.model.selected
-        if key and key[0] == "clips" and isinstance(self.page, ClipPage):
+        if len(self.model.selected_clips) > 1:
+            if isinstance(self.page, ClipsPage):
+                self.page.sync()
+            else:
+                self.show_page(ClipsPage)
+        elif key and key[0] == "clips" and isinstance(self.page, ClipPage):
             self.page.show(key[1])                 # the same page: Split, Split, Delete goes quickly
         elif key:
             self.show_page(PAGES[key[0]], *key)

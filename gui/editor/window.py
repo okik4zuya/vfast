@@ -161,6 +161,11 @@ class EditorWindow(ctk.CTk):
             self.bind(f"<KeyPress-{key}>", lambda e, s=is_start: self._key(e, lambda ws: ws.mark(s)))
         for key in ("r", "R"):
             self.bind(f"<KeyPress-{key}>", lambda e: self._key(e, lambda ws: ws.record_key()))
+        for key, step in (("Left", -1), ("Right", 1)):
+            self.bind(f"<Alt-{key}>", lambda e, s=step: self._clip_key(lambda ws: ws.nudge(s)))
+        for keys, name in (("cC", "copy_clips"), ("vV", "paste_clips")):
+            for key in keys:
+                self.bind(f"<Control-{key}>", lambda e, n=name: self._clip_key(lambda ws: getattr(ws, n)()))
         self.bind("<Control-comma>", lambda e: self._command(lambda ws: ws.show_page(SettingsPage)))
         for key in ("z", "Z"):                                      # Caps Lock gives Z too: the Shift bit tells
             self.bind(f"<Control-{key}>", lambda e: self._command(lambda ws: ws.redo() if e.state & 1 else ws.undo()))
@@ -177,6 +182,13 @@ class EditorWindow(ctk.CTk):
         if focus_is_text(self):
             if event.keysym == "Escape":
                 self.focus_set()                                    # Esc leaves the field first
+            return None
+        do(self.ws)
+        return "break"
+
+    def _clip_key(self, do):
+        """A key with Ctrl / Alt that means the clips, but in a text field the text."""
+        if self.ws is None or focus_is_text(self):
             return None
         do(self.ws)
         return "break"

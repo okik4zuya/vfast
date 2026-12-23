@@ -5,21 +5,22 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-23 21:11
+  updated: 2026-12-23 22:41
 ---
 
 # vfast — Status
 
 ## Current state
 
-**2026-12-23 21:11. HEAD a448b8c, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.**
-- **vfast Editor 0.1.0: phases 1-5 committed; phase 6 (clip timeline in the window) built and tested, uncommitted**: Split, Delete, trim, speed per clip, Clip page, EDL preview, render per clip; old engine and Remove / Speed-up / Result view removed; old edits are converted on opening. Waits for the user's click-test and commit. Next: phase 7 (arranging) in a new session, handoff written - [[vfast-editor-clips]].
+**2026-12-23 22:41. HEAD 6a36ddc, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.**
+- **vfast Editor 0.1.0: phases 1-6 committed; phase 7 (arranging clips) built and tested, uncommitted**: reorder by mouse and keys, several clips, copy / paste, Copy to start, other videos, waveform, cut marks, overlay order. Waits for the user's click-test and commit. Next: phase 8 (Finish) in a new session, handoff written - [[vfast-editor-clips]].
 - Trim / Cut on the new timeline, not click-tested by the user - [[timeline-migration]].
 - Waiting for the user: TTS route [[voiceover-engines]], speed-up phase 3 [[cut-speed-ranges]], listening [[denoise-voice-presets]].
 - Open click-tests and rebuilds - [[todo-list]].
 
 ## Archive
 
+- 2026-12-23 21:11: vfast Editor phase 6 (window on the clip engine) done, later committed as 6a36ddc - [[vfast-editor-clips]].
 - 2026-12-23 20:08: vfast Editor phases 3 (Voice, click-tested by the user) and 5 (clip engine) done, later committed as a448b8c - [[vfast-editor-clips]].
 - 2026-12-23 13:12: vfast Editor phase 2 (window) done, later committed as b0cc5c3 - [[vfast-editor]].
 - 2026-12-23 08:21: session end - phase 3 (Cut), then player keys, resize cursor and playhead flag; click-tests open - [[timeline-migration]].

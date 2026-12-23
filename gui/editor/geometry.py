@@ -1,5 +1,6 @@
-"""Where an overlay may stand, in video pixels. Pure."""
+"""Where an overlay may stand, in video pixels; which row of the timeline it gets; where material was cut out. Pure."""
 from core.overlay_assets import effect_size, image_size
+from core.sequence import TOL, Sequence
 
 MIN_SIZE = 16             # px: blur and image are never smaller
 
@@ -43,3 +44,18 @@ def first_place(fx: dict, width: int, height: int) -> dict:
         w, h = effect_size(fx) or (0, 0)
         box = {"x": (width - w) / 2, "y": height * 0.88 - h}
     return {k: v for k, v in keep_inside(fx, box, width, height).items() if v is not None}
+
+
+def stack_rows(spans: list[list[tuple[float, float]]], rows: int) -> list[int]:
+    """One row per overlay, given in stacking order (the front one last): what is in front stands higher, and only what is on at
+    the same time needs another row. What does not fit into `rows` shares the lowest."""
+    out = [0] * len(spans)
+    for i in range(len(spans) - 1, -1, -1):
+        over = [out[j] for j in range(i + 1, len(spans)) if any(a < d - 1e-6 and c < b - 1e-6 for a, b in spans[i] for c, d in spans[j])]
+        out[i] = min(max(over, default=-1) + 1, rows - 1)
+    return out
+
+
+def cuts(seq: Sequence) -> list[float]:
+    """Final seconds at which a piece of the file is missing between two clips that follow each other in it."""
+    return [seq.seconds(b)[0] for a, b in zip(seq.items, seq.items[1:]) if a.clip.file == b.clip.file and b.clip.start > a.clip.end + TOL]

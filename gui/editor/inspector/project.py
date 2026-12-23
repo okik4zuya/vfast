@@ -15,7 +15,7 @@ class ProjectPage(Page):
         self.length, self.picture = self.value("Length"), self.value("Video")
         self.setup = None
         self.hint = self.text("To take something out: Split (S) where it begins and where it ends, then Delete. Drag the edge of a clip "
-                              "to bring something back. Overlays and voice are added at the playhead.")
+                              "to bring something back, drag a clip to put it elsewhere. New things are added at the playhead.")
         self.warnings = Warnings(self, None)
 
     def sync(self):
@@ -55,11 +55,12 @@ class ProjectPage(Page):
 
 
 KEYS = (("Space", "Play / pause"), ("← / →", "5 s back / on"), ("Shift + ← / →", "1 s back / on"), ("Home / End", "First / last moment"),
-        ("S", "Split at the playhead"),
+        ("S", "Split at the playhead"), ("Alt + ← / →", "Move the clip"),
+        ("Ctrl + C / V", "Copy clips / paste here"),
         ("I / O", "Start / End of the block"), ("Delete", "Delete the block"), ("R", "Record the cue / stop"), ("Esc", "Select nothing"),
         ("Ctrl + Z / Y", "Undo / redo"), ("Ctrl + O", "Open video"), ("Ctrl + ,", "Settings"), ("F1", "This list"))
 MOUSE = (("Double-click", "Add an overlay or a cue"), ("Wheel", "Zoom the timeline"), ("Shift + wheel", "Move the timeline"),
-         ("Drag an edge", "Change Start or End, trim"))
+         ("Drag an edge", "Change Start or End, trim"), ("Drag a clip", "Put it elsewhere (Esc: not)"), ("Shift + click", "Select several clips"))
 
 
 class ShortcutsPage(Page):

@@ -1,11 +1,11 @@
-"""Page of a selected clip: the piece of its file it shows, and its speed."""
+"""Page of a selected clip: the piece of its file it shows, and its speed. And of several clips."""
 import os
 
 from core import voiceover as vo
 from core.clipspec import MAIN, SPEED_MAX, SPEED_MIN
 from core.cut import parse_time
 from editor import theme
-from editor.inspector.base import WRAP, BlockPage
+from editor.inspector.base import WRAP, BlockPage, Page
 
 
 class ClipPage(BlockPage):
@@ -29,6 +29,8 @@ class ClipPage(BlockPage):
         self.speed.pack(fill="x", pady=(2, 0))
         self.quiet = theme.label(self, "Sound of all sped-up clips", muted=True)
         self.sound = theme.choice(self, ["Mute", "Keep"], lambda v: self.model.change(fast_audio=v.lower()))
+        self.start = theme.button(self, "Copy to start", self.ws.copy_to_start, "soft")
+        self.start.pack(fill="x", pady=(14, 0))
         self.low = self.row()
         theme.button(self.low, "Split here", self.ws.split, "soft").pack(side="left")
         theme.button(self.low, "Delete clip", self.ws.delete_selected, "danger").pack(side="right")
@@ -74,6 +76,21 @@ class ClipPage(BlockPage):
         for w in (self.quiet, self.sound):
             w.pack_forget()
         if c.speed != 1:
-            self.quiet.pack(fill="x", pady=(10, 2), before=self.low)
-            self.sound.pack(fill="x", before=self.low)
-        self.low.pack_configure(pady=(14, 0))
+            self.quiet.pack(fill="x", pady=(10, 2), before=self.start)
+            self.sound.pack(fill="x", before=self.start)
+        self.low.pack_configure(pady=(6, 0))
+
+
+class ClipsPage(Page):
+    """Several clips (Shift+click)."""
+
+    def build(self):
+        self.length = self.value("Length together")
+        self.text("Drag one of them to move them all. Shift+click adds a clip or takes it out.")
+        theme.button(self, "Copy to start", self.ws.copy_to_start, "soft").pack(fill="x", pady=(10, 0))
+        theme.button(self, "Delete clips", self.ws.delete_selected, "danger").pack(anchor="w", pady=(6, 0))
+
+    def sync(self):
+        m, ids = self.model, self.model.selected_clips
+        self.title.configure(text=f"{len(ids)} clips")
+        self.length.configure(text=theme.clock(sum(b - a for i in ids for a, b in m.spans("clips", i))))

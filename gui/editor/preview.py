@@ -24,13 +24,34 @@ def row(seq: Sequence, folder: str) -> tuple[str, int]:
 
 
 def fit(seq: Sequence) -> str:
-    """Filters that turn the picture upright and bring files of another shape to the size of the project."""
-    main = seq.media[cs.MAIN]
-    out = [ROTATE[main.rotation]] if main.rotation else []
-    if any((m.width, m.height, m.sar) != (main.width, main.height, main.sar) for m in (seq.media[p.clip.file] for p in seq.items)):
-        out.append(f"scale={main.width}:{main.height}:force_original_aspect_ratio=decrease,"
-                   f"pad={main.width}:{main.height}:(ow-iw)/2:(oh-ih)/2,setsar=1")
-    return ",".join(out)
+    """Filters that turn the picture upright and bring files of another shape to the size of the project. The player itself
+    must not turn anything (--video-rotate=no): it would do so after these filters."""
+    main, used = seq.media[cs.MAIN], [seq.media[p.clip.file] for p in seq.items]
+    size = ""
+    if any((m.width, m.height, m.sar) != (main.width, main.height, main.sar) for m in used):
+        size = (f"scale={main.width}:{main.height}:force_original_aspect_ratio=decrease,"
+                f"pad={main.width}:{main.height}:(ow-iw)/2:(oh-ih)/2,setsar=1")
+    turns = sorted({m.rotation for m in used})
+    if len(turns) < 2:
+        return ",".join(x for x in (ROTATE[turns[0]] if turns else "", size) if x)
+    # A filter cannot turn some frames and not others. So every frame is turned each way that occurs and brought to the size of
+    # the project, and the one that is right for the clip lies on top.
+    size = size or f"scale={main.width}:{main.height},setsar=1"
+    parts = ["split" + (f"={len(turns)}" if len(turns) > 2 else "") + "".join(f"[turn{r}]" for r in turns)]
+    parts += [f"[turn{r}]{ROTATE[r] + ',' if r else ''}{size}[up{r}]" for r in turns]
+    under = f"up{turns[0]}"
+    for r in turns[1:]:
+        spans: list[list[float]] = []
+        for p, m in zip(seq.items, used):
+            if m.rotation == r:
+                if spans and abs(spans[-1][1] - p.player) < 1e-6:
+                    spans[-1][1] = p.player + p.length
+                else:
+                    spans.append([p.player, p.player + p.length])
+        on = "+".join(f"gte(t,{a:.6f})*lt(t,{b:.6f})" for a, b in spans)
+        parts.append(f"[{under}][up{r}]overlay=enable='{on}'" + (f"[on{r}]" if r != turns[-1] else ""))
+        under = f"on{r}"
+    return ";".join(parts)
 
 
 def speeds(spec: dict, seq: Sequence) -> dict:

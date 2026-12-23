@@ -1,16 +1,16 @@
 ---
 name: vfast-editor-clips
-description: vfast Editor on a CapCut-like clip timeline (engine and window built, phases 4-6 done) - one Video track of clips on final time, split / delete / trim / reorder / copy / speed per clip / other files, copy to start for highlights; spec v2, sequence map, mpv EDL preview, render per clip with cache; phases 4-9, handoff to phase 7
+description: vfast Editor on a CapCut-like clip timeline (engine, window, arranging built, phases 4-7 done) - one Video track of clips on final time, split / delete / trim / reorder / copy / speed per clip / other files, copy to start for highlights; spec v2, sequence map, mpv EDL preview, render per clip with cache; phases 4-9, handoff to phase 8
 metadata:
   type: project
   tier: T1
   created: 2026-12-23 14:47
-  updated: 2026-12-23 22:05
+  updated: 2026-12-23 22:41
 ---
 
 # vfast Editor on clips - plan
 
-Status: **phases 4 (trial), 5 (engine, a448b8c) and 6 (window, uncommitted) done. Next is phase 7.** Read "Phase 6 as built" and "Handoff to phase 7". Replaces the Remove / Speed-up tracks and the source-time axis of [[vfast-editor]]. That file stays valid for
+Status: **phases 4 (trial), 5 (engine, a448b8c), 6 (window, 6a36ddc) and 7 (arranging, uncommitted) done. Next is phase 8.** Read "Phase 7 as built" and "Handoff to phase 8". Replaces the Remove / Speed-up tracks and the source-time axis of [[vfast-editor]]. That file stays valid for
 the window, style, settings, voice, files on disk, packaging and "Rules of the run". Where the two differ, this one wins.
 
 ## Why
@@ -48,7 +48,7 @@ As planned; what was built differs in the points listed in "Phase 5 as built" (h
 - An overlay has **one part per clip it covers**. So a Blur follows the content through every cut and move, and text, colour and position are still
   edited once. Parts that touch on the timeline are drawn as one block. Dragging an end over the next clip adds a part there.
 - Split: each half keeps every part it shows, uncut (changed in phase 5), a cue goes to the half that holds it. Trim only hides what lies outside, so pulling the edge back shows it again.
-- Copy: new clip id, a new overlay row per covered part, no cues.
+- Copy: new clip id, one new overlay per copied overlay (changed in phase 7), no cues.
 - An edge may be pulled out over material another clip also uses (that is what a copy is); it snaps to the neighbour's edge.
 - v1 is converted on opening (kept parts -> clips, speed-ups -> clips with speed, overlays and cues re-anchored); the old file is kept as `.edit.v1.json`.
 - Other files: path relative to the video when possible; one that is gone keeps its clips, with a warning and "Choose the file again".
@@ -94,9 +94,9 @@ content after split + move + copy, cue starts, reorder encodes nothing, one chan
 **6. Clip timeline - DONE, see "Phase 6 as built"** (the switch). Tracks Video / Overlay / Voice on final time; Split, Delete, trim, speed; Clip page in the panel (file, in - out, length, speed); preview;
 overlays, cues, recording, playing a cue, undo, autosave, warnings and Render on the new engine. Everything phases 2 and 3 could do works again. Remove and
 Speed-up buttons, Result view and the old engine files go. Largest phase.
-**7. Arranging.** Reorder by dragging and Alt+arrows, several clips, copy / paste, Copy to start, Video... (other files), waveform (computed once in the background, kept in
+**7. Arranging - DONE, see "Phase 7 as built".** Reorder by dragging and Alt+arrows, several clips, copy / paste, Copy to start, Video... (other files), waveform (computed once in the background, kept in
 `<base>.edit/`), stacking order of overlays, scrolling while dragging. End-to-end: highlights + intro + recording, closed, reopened, rendered, measured.
-**8. Finish** = old phase 4 in [[vfast-editor]]: Draft 480p, keyboard, 760x520 and 1366x768, error screens, long recording.
+**8. Finish** ("Handoff to phase 8") = old phase 4 in [[vfast-editor]]: Draft 480p, keyboard, 760x520 and 1366x768, error screens, long recording.
 **9. Packaging** = old phase 5 there: zip.
 
 Each phase: backup first, new and all old tests pass, screenshots looked at, this file + todo + status updated, prompt for the next phase. Before phase 5: phase 3 should
@@ -197,7 +197,7 @@ clip does not show up in mpv's EDL (vfast does not offer `.ts`); an mkv whose ti
 show the first frame of a clip early.
 A change inside one long uncut clip encodes all of it again (as v1): splitting long clips into cached pieces is an idea for phase 8.
 
-## Phase 6 as built (2026-12-23, uncommitted)
+## Phase 6 as built (2026-12-23, committed as 6a36ddc)
 The window runs on the clip engine. Layout as before, without a left panel (user's choice): header, picture, page on the right, timeline below. Buttons `Split  Delete   Add  Overlay  Voice .. Fit`;
 tracks Video / Overlay / Voice on final time.
 
@@ -213,7 +213,6 @@ tracks Video / Overlay / Voice on final time.
 - Split selects the part BEFORE the playhead, so S, S, Delete takes out what lies between. Delete says what went with it ("1 overlay went with the clip, 1 cue lost its place. Ctrl+Z brings it back.").
 - After an edit the playhead stays on its picture; when that is gone, on the cut. After a trim: the new edge (Out: the last frame).
 - Trimming with the mouse: snaps to the playhead and to in / out of other clips of the same file; the others close up on release. At a border the edge on the mouse's side is meant, the selected clip's edge wins.
-- Dragging the body of a clip does nothing yet (phase 7).
 
 **Different from the plan (the code is right)**
 - `timemap.py` stays: the conversion counts its frames with it and the tests use it as the independent reference for v1 edits. From `editspec.py` went the session, warnings and output side; from
@@ -235,9 +234,62 @@ tracks Video / Overlay / Voice on final time.
 - Every screen looked at, default size, 760x520, and 1366 wide.
 
 **Known gaps:** the real microphone and ElevenLabs key not tried on the new window; not listened to; full 52 min recording not opened in the window; missing file and other sizes tested with a fake player only (inserting is phase 7);
-files of different rotation in one edit are not turned one by one in the preview; mpv's bar time (above).
+mpv's bar time (above).
 
-## Handoff to phase 7 (arranging)
+## Phase 7 as built (2026-12-23, uncommitted)
+**Behaviour**
+- **Order:** drag the body of a clip (a small picture follows the mouse, a white mark shows where it goes; nothing moves until release; Esc cancels) or Alt+Left / Right. Shift+click adds or takes away one
+  clip, the playhead stays. With several clips the page shows "N clips", their length, Copy to start, Delete clips. A plain click on one of them selects only that one.
+- **The timeline scrolls** while a clip, overlay, cue, edge or the playhead is dragged at or beyond its end; faster the further out.
+- **Ctrl+C / Ctrl+V:** pastes at the playhead; inside a clip that clip is split. Playhead goes behind the pasted clips. In a text field the keys mean the text. A message says what came along
+  (overlays) and what did not (cues).
+- **Copy to start** (clip page, also for several): after earlier highlights; selection and playhead stay on the original.
+- **Add > Video...:** inserts the file at the playhead, playhead at its start. Other size, rate or rotation is fitted with bars; without sound = silent, with a message.
+- **Waveform** in each clip, follows trimming. **Cut mark:** thin red line where material is missing between two neighbours of the same file.
+- **Order row** (Send backward / Bring forward) on the overlay page; the rows of the Overlay track follow the stacking.
+
+**Files** (new: `editor/waves.py`, `tests/test_editor_arrange.py`, `test_editor_arrange_window.py`, `test_editor_arrange_e2e.py`)
+- `core/clipedit.py`: `take` -> `Clipping`, `paste`, `restack`; `copy` = paste of take. `Change` also has `left` (overlays that did not fit) and `files` (new file id -> id in the clipping).
+- `editor/model.py`: `selected_clips` beside `selection`; `toggle_clip`, `move_clips`, `nudge`, `copy_clips`, `paste`, `copy_to_start`, `insert`, `restack`, `delete_clips`.
+- `editor/geometry.py` `stack_rows`, `cuts`; `editor/edit_timeline.py` drag kind "clips", `_scroll_at`, `_draw_wave`; `widgets/timeline_view.py` one additive hook `_rows()`.
+- `editor/waves.py`: ffmpeg at 8 kHz mono, below-normal priority, 100 values/s, one byte each, in `<base>.edit/waves/<sig>.wave`; one background thread. A quiet recording is stretched (at most 3x) or its wave cannot be seen.
+
+**Different from the plan (the code is right)**
+- **Rotation:** mpv turns the picture AFTER the filters, so its own rotation is now always off (`--video-rotate=no`) and `preview.fit` turns it. With files of different rotation the graph is split, one fitted copy
+  per rotation, switched on by player time. Costs one more fit per rotation, only when mixed.
+- Ctrl+C keeps a snapshot: the original may be changed or deleted before Ctrl+V. A file that left the edit is added again.
+- An overlay with several copied parts becomes one new overlay, not one per part.
+- On the last frame, paste and insert go BEHIND the video instead of splitting off one frame.
+- Shift+click switches one clip on or off, it is not a range. Order buttons are hidden when no other overlay is on at the same time; a step passes the next one that is.
+- Waves are written only once there is an edit: a video that was only opened leaves nothing on the disk. Sped-up clips that are muted show no wave.
+- Not built (not in the plan): Ctrl+X, one speed for several clips.
+
+**Measured**
+- `test_editor_arrange_e2e` (real window, mpv, ffmpeg): 2 highlights copied to start + intro (480x360, 25 fps, no sound) + a rotated file + a pasted clip + the recording; closed, reopened, rendered: 57 s,
+  1710 of 1710 frames right, Blur on exactly its frames on the original and the copy, the right tone per clip, intro silent, sound after it at 9.011 s (computed 9.000). 5 s played over intro and
+  recording: 0 frames dropped. Waves reused after reopening.
+- Real recording: waveform of all 52 min in 7.1 s (312 KB). 3 min copy: 2.7-3.5 ms per mouse move while carrying a clip; after the drop window 0.02 s, picture 0.14-0.16 s. 500 clips: 22 ms per redraw.
+- Tests: 642 (30 new), three parallel groups, about 12 min: all OK. All files compile with Python 3.11.9; `test_editor_arrange_e2e`, `test_editor_e2e` and `test_editor_arrange` also pass with it.
+- Every screen looked at: default size, 760x520, 1366 wide (the Text page scrolls at 760x520).
+
+**Known gaps:** not listened to; no real mouse; the 52 min recording not opened as a whole in the window; 3 or more rotations in one edit only tested with ffmpeg; at a moment between two frames of a slower
+file (25 in 30 fps) the preview can show the next frame, at most one frame of that file off (the render is right); two windows on the same video overwrite each other's edit.
+
+## Handoff to phase 8 (Finish)
+Commit phase 7 first (the user), after the click-test. Rules: "Rules of the run" in [[vfast-editor]].
+- **Draft 480p**: the engine has it: `ClipRender(..., quality="draft")`, clip files `draft-<sig>.mp4`, and the clean-up only touches files of its own quality. The output name exists too
+  (`<base>_edit_draft.mp4`, `edit_render.py`). Missing: the button on `inspector/render.py` and the choice in `RenderJob.start`.
+- **Render page after an edit**: it still says "Done" for a result that is older than the edit; `test_render_pages` expects "Done" when a render ends while editing, keep that.
+- **Keyboard pass**: all of S, Delete, R, Alt+arrows, Ctrl+C / V / Z / comma, Esc, Shift+click, and the same keys while typing in a text field.
+- **Small windows** 760x520 and 1366x768: `VFAST_SHOTS=<folder>` with `test_editor_arrange_e2e` saves its screens in three sizes; delete them afterwards.
+- **Error screens**: `bin/` missing, microphone unplugged, disk full (also while a wave or clip file is written), an inserted file gone while the editor is open.
+- **Long recording** (E15, a copy): all 52 min in the window and rendered: time per step, memory, `aac` (about 16x) against `aac_mf`. A change inside one long uncut clip encodes all of it again: measure, then
+  decide on cached pieces.
+- **Tests that open a window** need the fakes of `test_editor_window.WindowBase` (now also `waves.peaks`) or `WholeJob.setUp`. Import those modules, not the classes, or their tests run twice.
+- Two windows on one video: at least a warning.
+- For phase 9: `vfast_clips.lua` must go into the package.
+
+## Handoff to phase 7 (arranging, done)
 Commit phase 6 first (the user), after the click-test. Rules: "Rules of the run" in [[vfast-editor]].
 - Engine functions exist and are tested: `ce.move`, `ce.copy` (t = None: Copy to start), `ce.insert`, all return a `Change`; use `model._take(change)`, then select `change.ids`.
 - Insert: `probe_media` in a thread, then `model.media[change.file] = m` BEFORE `_take` (else `_know_files` probes again in the window thread). Same for copy / paste after an undo: `_know_files` already covers it.
@@ -311,6 +363,7 @@ correct the plan where it was wrong, then a "Handoff to phase 5". The user start
   not touched (`cut.py` and the Lua script stay for them).
 
 ## Change log
+- 2026-12-23 22:41: Phase 7 done: arranging built and tested, differences, numbers, handoff to phase 8.
 - 2026-12-23 22:05: Python 3.11 syntax error in `clipspec.next_id` fixed; rule added.
 - 2026-12-23 21:11: Phase 6 done: window on clips, old engine removed, differences and numbers, handoff to phase 7. No left panel (user).
 - 2026-12-23 20:08: Phase 5 done: engine built and tested, differences, handoff to phase 6; split no longer divides overlay parts.

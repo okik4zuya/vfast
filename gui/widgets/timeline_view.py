@@ -141,11 +141,15 @@ class TimelineView(ctk.CTkFrame):
 
     def _relayout(self):
         """Rows per item and the canvas height, after the items or tracks changed."""
-        self.lanes, self._first_row = tg.track_rows(self.items, len(self.tracks), self.open_end, self.max_lanes)
+        self.lanes, self._first_row = self._rows()
         h = self._height()
         if int(self.canvas.cget("height")) != h:
             self.canvas.configure(height=h)
         self._draw_gutter(h)
+
+    def _rows(self) -> tuple[list[int], list[int]]:
+        """(row per item, first row per track + total); vfast Editor orders its overlays in another way."""
+        return tg.track_rows(self.items, len(self.tracks), self.open_end, self.max_lanes)
 
     def track_at(self, y: float) -> Optional[int]:
         """Track index under canvas y, None outside the lanes (ruler, background strip, minimap)."""

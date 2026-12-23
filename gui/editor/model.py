@@ -67,6 +67,8 @@ class EditModel:
         self._stamps: dict[str, dict] = {}    # file id -> fingerprint of the file as it is now
         self.source: Media | None = None      # the opened video
         self.selected: tuple[str, str] | None = None
+        self._more: set[str] = set()          # Shift+click: clips that are selected besides that one
+        self._clipping: tuple[ce.Clipping, dict[str, Media]] | None = None      # Ctrl+C
         self.writable = True
         self.seq = Sequence([], 30)
         self.warnings: list[v1.Warn] = []
@@ -102,7 +104,7 @@ class EditModel:
         there = os.path.exists(saved)
         self.session.switch_video(src.path)
         self.notices = self._read_problems(saved, there)
-        self.source, self.home, self.selected = src, cs.voice_home(src.path), None
+        self.source, self.home, self.selected, self._more = src, cs.voice_home(src.path), None, set()
         self.writable = can_write(os.path.dirname(os.path.abspath(src.path)))
         fp = fingerprint(src.path, src.duration, src.width, src.height)
         if fp:
@@ -143,7 +145,7 @@ class EditModel:
 
     def close(self) -> None:
         self.session.switch_video(None)
-        self.source, self.selected = None, None
+        self.source, self.selected, self._more = None, None, set()
 
     def _state(self) -> dict:
         return {k: self.spec[k] for k in cs.EDITABLE}
@@ -174,8 +176,13 @@ class EditModel:
         self.warnings += [v1.Warn("leftover", "voice", cid, f"A recording of {self.name('voice', cid)} was interrupted.",
                                   "Recover", (tid, raw)) for cid, tid, raw in self.leftovers if self.row("voice", cid)]
         self.rate = vo.get_rate(*vo.rate_key(self.spec["voice"]))
-        if self.selected and self.row(*self.selected) is None:
-            self.selected = None
+        more = {i for i in self._more if i in self.seq}
+        gone = self.selected and self.row(*self.selected) is None
+        if gone or more != self._more:
+            left = next((p.clip.id for p in self.seq.items if p.clip.id in more), None)
+            self._more = more
+            if gone:
+                self.selected = ("clips", left) if left else None
             self.on_select()
 
     # ---- changing ---------------------------------------------------------------------------------------
@@ -232,9 +239,29 @@ class EditModel:
 
     def select(self, track: str | None, row_id: str = "") -> None:
         new = (track, row_id) if track and self.row(track, row_id) else None
-        if new != self.selected:
-            self.selected = new
+        if new != self.selected or self._more:
+            self.selected, self._more = new, set()
             self.on_select()
+
+    @property
+    def selected_clips(self) -> list[str]:
+        """In the order of the track."""
+        if not self.selected or self.selected[0] != "clips":
+            return []
+        ids = {self.selected[1], *self._more}
+        return [p.clip.id for p in self.seq.items if p.clip.id in ids]
+
+    def select_clips(self, ids: list[str]) -> None:
+        ids = [i for i in ids if i in self.seq]
+        new, more = ("clips", ids[0]) if ids else None, set(ids[1:])
+        if (new, more) != (self.selected, self._more):
+            self.selected, self._more = new, more
+            self.on_select()
+
+    def toggle_clip(self, clip_id: str) -> None:
+        """Shift+click: one more, or one less."""
+        ids = self.selected_clips
+        self.select_clips([i for i in ids if i != clip_id] if clip_id in ids else [*ids, clip_id])
 
     @property
     def current(self) -> dict | None:
@@ -289,9 +316,12 @@ class EditModel:
         if track != "clips":
             self._put(track, [r for r in self.rows(track) if r["id"] != row_id])
             return ""
-        res = ce.delete(self.spec, self.seq, [row_id])
+        return self.delete_clips([row_id])
+
+    def delete_clips(self, ids: list[str]) -> str:
+        res = ce.delete(self.spec, self.seq, ids)
         self._take(res)
-        said = ([f"{_s(res.overlays, 'overlay')} went with the clip"] if res.overlays else []) + \
+        said = ([f"{_s(res.overlays, 'overlay')} went with the clip{'s' if len(ids) > 1 else ''}"] if res.overlays else []) + \
             ([f"{_s(res.cues, 'cue')} lost {'its' if res.cues == 1 else 'their'} place"] if res.cues else [])
         return ", ".join(said) + ". Ctrl+Z brings it back." if said else ""
 
@@ -359,10 +389,73 @@ class EditModel:
     def set_speed(self, clip_id: str, speed: float) -> None:
         self._take(ce.set_speed(self.spec, self.seq, clip_id, speed), f"speed:{clip_id}")
 
-    def relink(self, file_id: str, m: Media) -> None:
-        """"Choose the file again", and "Keep the edit" for a file that changed."""
+    def move_clips(self, ids: list[str], index: int) -> bool:
+        """Before the clip that is at `index` now; they keep their order. False = they stand there already."""
+        return self._take(ce.move(self.spec, self.seq, ids, index))
+
+    def nudge(self, step: int) -> bool:
+        """The selected clips change places with their neighbour (Alt+Left / Right). False = there is none."""
+        at = [self.seq.index(i) for i in self.selected_clips]
+        if not at or (step < 0 and at[0] == 0) or (step > 0 and at[-1] == len(self.seq.items) - 1):
+            return False
+        return self.move_clips(self.selected_clips, at[0] - 1 if step < 0 else at[-1] + 2)
+
+    def copy_clips(self) -> int:
+        """Ctrl+C: kept as they are now. -> how many"""
+        ids = self.selected_clips
+        if ids:
+            what = ce.take(self.spec, self.seq, ids)
+            self._clipping = what, {f["id"]: self.media[f["id"]] for f in what.files}
+        return len(ids)
+
+    @property
+    def can_paste(self) -> bool:
+        return self._clipping is not None
+
+    def paste(self, t: float) -> ce.Change:
+        """Ctrl+V at final second t; the new clips are selected."""
+        res = self._paste(*self._clipping, t)
+        if res.changed:
+            self.select_clips(res.ids)
+        return res
+
+    def copy_to_start(self) -> ce.Change:
+        """The selection stays: the next highlight is looked for where this one was."""
+        what = ce.take(self.spec, self.seq, self.selected_clips)
+        return self._paste(what, self.media, None)
+
+    def _paste(self, what: ce.Clipping, media: dict[str, Media], t: float | None) -> ce.Change:
+        res = ce.paste(self.spec, self.seq, what, t)
+        if res.changed:
+            for new, old in res.files.items():
+                self._know(new, media[old])
+        self._take(res)
+        return res
+
+    def insert(self, m: Media, t: float) -> ce.Change:
+        """The whole of another file at final second t, selected. `m`: probed before, in a thread."""
+        res = ce.insert(self.spec, self.seq, m, t)
+        if res.changed and res.file not in {f["id"] for f in self.spec["files"]}:
+            self._know(res.file, m)
+        if self._take(res):
+            self.select("clips", res.ids[0])
+        return res
+
+    def _know(self, file_id: str, m: Media) -> None:
         self.media[file_id] = m
         self._stamps.pop(file_id, None)
+
+    # ---- stacking order of overlays --------------------------------------------------------------------------------
+    def can_restack(self, row_id: str, step: int) -> bool:
+        return ce.restack(self.spec, self.seq, row_id, step).changed
+
+    def restack(self, row_id: str, step: int) -> bool:
+        """1 = in front of the next one that is on at the same time, -1 = behind it."""
+        return self._take(ce.restack(self.spec, self.seq, row_id, step))
+
+    def relink(self, file_id: str, m: Media) -> None:
+        """"Choose the file again", and "Keep the edit" for a file that changed."""
+        self._know(file_id, m)
         self._take(ce.relink(self.spec, self.seq, file_id, m))
 
     # ---- cues -----------------------------------------------------------------------------------------------------

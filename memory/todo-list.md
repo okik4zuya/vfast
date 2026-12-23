@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-23 21:11
+  updated: 2026-12-23 22:41
 ---
 
 # vfast — To-Do
@@ -157,8 +157,9 @@ metadata:
 - [x] vfast Editor phase 5: clip engine (sequence, spec v2, conversion, render per clip) - see [[vfast-editor-clips]]
 - [x] vfast Editor phase 5: user commits it (after phase 3), before phase 6 starts - see [[vfast-editor-clips]]
 - [x] vfast Editor phase 6: clip timeline in the window, everything of phases 2-3 on it - see [[vfast-editor-clips]]
-- [ ] vfast Editor phase 6: user click-test (with the real microphone), then commit, before phase 7 starts - see [[vfast-editor-clips]]
-- [ ] vfast Editor phase 7: arranging (reorder, copy, Copy to start, other files, waveform) - see [[vfast-editor-clips]]
+- [x] vfast Editor phase 6: user commits it before phase 7 starts (6a36ddc) - see [[vfast-editor-clips]]
+- [x] vfast Editor phase 7: arranging (reorder, copy, Copy to start, other files, waveform) - see [[vfast-editor-clips]]
+- [ ] vfast Editor phase 7: user click-test (real mouse, listen to the result), then commit, before phase 8 starts - see [[vfast-editor-clips]]
 - [ ] vfast Editor phase 8: Draft, keyboard, small windows, error screens, long recording - see [[vfast-editor]]
 - [ ] vfast Editor phase 9: onedir build + zip, bin/ beside the exe - see [[vfast-editor]]
 - [x] gui/: embedded mpv mouse input — mpv's --wid window was WS_DISABLED; now enabled, click video = play/pause, OSC buttons/seekbar clickable, Tk keeps keyboard focus; real-click + 3 real-mpv tests - see [[cut-panel-mpv-embed]]
