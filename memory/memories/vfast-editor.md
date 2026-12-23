@@ -1,16 +1,60 @@
 ---
 name: vfast-editor
-description: PLAN (nothing built yet) for vfast Editor, a separate one-window app in this repo that edits one video on one timeline (Remove, Speed-up, Overlay, Voice) - decisions, layout, data model, time mapping, two-step render, prototypes, phases, packaging as a zip
+description: vfast Editor (phase 1 engine built, phases 2-5 to do), a separate one-window app in this repo that edits one video on one timeline (Remove, Speed-up, Overlay, Voice) - decisions, layout, data model, time mapping, two-step render, live preview, autosave, 0.1.0 scope, phases, packaging as a zip
 metadata:
   type: project
   tier: T1
   created: 2026-12-23 11:56
-  updated: 2026-12-23 11:56
+  updated: 2026-12-23 12:34
 ---
 
 # vfast Editor - plan
 
-Status: **plan only, no code**. Design discussed with the user on 2026-12-23; ask before starting each phase.
+Status: **phase 1 (engine) built, uncommitted; phases 2-5 not built.** On 2026-12-23 the user stopped the run after phase 1: phase 2 is done in a
+new chat session. Read "Phase 1 as built", "Handoff to phase 2" and "Rules of the run" first.
+
+## Phase 1 as built
+New, all without Tk (tests: `test_timemap`, `test_editspec`, `test_edit_render`):
+- `core/timemap.py`: `TimeMap(plan, fps, total, factor)`; borders snapped to source frames, a fast part has ceil(frames / factor) frames.
+- `core/editspec.py`: spec v1, `EditSession`, `time_map`, `cue_block`, `warnings_of` (-> `Warn`), `voice_home(video)` = `<base>.edit/voice`.
+- `core/overlay_assets.py`: draws each text to a transparent PNG with Pillow, `effect_size` = the box to drag.
+- `core/live_overlay.py`: `LiveOverlay().graph(effects, duration, rotate)` -> string for `MpvEmbed.set_filters`; `""` clears.
+- `core/edit_render.py`: `probe(path)`, `Render(video, spec, output, quality="full"|"draft", on_progress)` with blocking `run()` and `stop()`.
+Changed, additive: `core/overlay.py` `build_filter(input_label, output_label, prefix, movie_images)` and `_esc_path` escapes apostrophes;
+`core/voiceover.py` `VoiceHome` (a video path with its own voice folder, used by `cache_dir`).
+
+Differences from the plan (the code is right):
+- The timeline work was already committed (b4c25b2) when the run started.
+- Cached picture is `.mp4` with FLAC, not `.mkv` (mkv rounds timestamps to 1 ms). Draft has its own cache file and leaves the full one alone.
+- `cut.build_filter` is not used for rendering: over 119 segments it gave 2278 frames where 2280 were computed. One `select` picks the frames.
+- Text is a PNG, not `drawtext`: mpv's libav draws a stray box at line breaks, and `%` / `\` get expanded.
+- With voice-only edits there is no step 1, the source picture is copied.
+
+Checked: live overlay in the embedded mpv on the real 52 min recording: 0 dropped frames with no overlay / text + blur / + image, 20 swaps while
+playing, swap while paused, after seeks. Drift test with 100+ pieces: every frame right. Cue starts within 5 ms in the voice track, within 30 ms in the
+AAC file; original silent only under cues; changed narration does not re-encode the picture; Stop leaves nothing.
+Known cost: ffmpeg's `aac` encoder runs at about 16x real time, so step 2 takes minutes on a 52 min video (`aac_mf` not decided). Measure in phase 4.
+
+## Handoff to phase 2
+- **Started, never run or tested, no tests:** `gui/EDITOR_VERSION`, `gui/editor/{__init__,undo,recent,model}.py`, empty `gui/editor/inspector/`.
+  `undo.History` = snapshots with typing merged by tag; `recent` = `editor_*` settings; `model.EditModel` = spec + undo + selection + warnings, meant as
+  the one place all changes go through. Review them or replace them.
+- Design choices so far: English UI; own English texts for sidecar messages; new styles only added to `STYLES`; removing a take only drops it from the
+  list (file stays, undo works); a cue starting in a removed part plays at the cut, with a warning and "Move after it"; blur / image stay inside
+  the video, at least 16 px.
+- Reuse for tests: `PanelBase` (tests/test_trim_panel.py, mpv mocked), `RecBase` (test_voiceover_rec_panel.py, microphone replaced by lavfi).
+
+## Rules of the run (from the user, still valid for phases 2-5)
+- No commit, branch or push. The current vfast looks and behaves as before. Changes in `gui/core` and `gui/widgets` are additive only.
+- Do not stop to ask; take the simplest option that fits the plan and note why. Stuck: note what was tried, go on, report. A denied action is not worked around.
+- Before each phase copy `gui/` and `memory/` to the scratchpad. After each phase: new and all old tests pass, then update this file, todo-list, status.
+- Tests in 2-3 parallel groups; focus-dependent ones again alone when they fail (list in [[timeline-migration]]). Never skip or loosen a test.
+- 8 GB RAM: one render at a time. About 11 GB free on C: delete own test output after use, by full path. Throw-away checks take about a minute.
+- No ElevenLabs call that uses credits (fake transport); never change or show the real key (fake registry); never open `.env`; no real microphone; install and
+  download nothing; change nothing outside the repo and scratchpad; no Desktop shortcut, only the script; screenshots only of the app window, then delete.
+- Done when, from the extracted zip: open, add Remove / Speed-up / Text / Blur / Image / cue, close, reopen with all edits, render; measured right
+  (length, overlay place and time, cue start, original silent only under cues); narration change does not re-encode; all tests pass; every screen looked at.
+- Final report in Indonesian, short: built / different / unfinished, tested with numbers / untested, zip place and size and how to run, one click-test list.
 
 ## Why
 Cut, Overlay and Voiceover are separate panels working on separate files. Overlay and cue times refer to the video AFTER the cut, so
@@ -23,25 +67,46 @@ Confirmed by the user (2026-12-23):
 - E3. **No project folder.** The video is the project.
 - E4. Distribution: a **zip with one folder** (PyInstaller onedir). ffmpeg is not embedded by PyInstaller, it is a plain file in `bin/`.
 - E5. Editing happens once; the render may run in steps.
+- E11. The ElevenLabs key can be added and checked inside the app. **No Windows Credential Manager** (user, 2026-12-23).
+- E12. The 0.1.0 scope below (simplifications), with overlays shown live in the video.
+- E13. Autosave only, no Save button; rendering has nothing to do with saving.
+- E6. Name "vfast Editor", version 0.1.0, own version file (vfast 0.1.2 lives on beside it).
+- E14. **Autonomous run of phases 1-5**, no stop between phases. **No commits, no branch, no push**: everything stays uncommitted on `main`, together
+  with the older timeline work. So changes to existing files stay small, and a snapshot is kept outside git before each phase.
+- E15. Long-video test: a COPY of `D:\dosenberarti\arti-framework\record_261213\recording_2026-12-13_113820.mp4` (51:57; the 54:57 file first agreed on no longer exists) in the scratchpad; the original
+  is only read, nothing is written beside it.
 
 Proposed by Claude, user did not object, never explicitly confirmed (mention when it comes up):
-- E6. Name "vfast Editor", own version file starting at 0.1.0 (the user first said "0.2.0"; vfast itself is 0.1.2 and lives on beside it).
 - E7. Same repo; shares `gui/core` and `gui/widgets`. Changes there are **additive only** (new parameter with the old default).
 - E8. CustomTkinter stays (Qt would mean rewriting timeline, mpv embed and inspector).
-- E9. Original sound during a cue: Mute (default) / Quiet / Keep. Outside cues it always plays. Differs from the Voiceover panel, which
+- E9. Original sound during a cue: a switch, Mute (default) or Keep. Outside cues it always plays. Differs from the Voiceover panel, which
   always drops it (D22 in [[voiceover-panel]]).
 - E10. One video per project in 0.1.0; several videos on one timeline is a later question.
+
+## Scope of 0.1.0 (confirmed 2026-12-23; this wins over the mockup)
+- **One speed factor for all speed-up blocks**, as in Cut today: `plan_segments`, `build_filter`, `ranges_payload` and the Lua script are used unchanged.
+- **Overlay types: Text, Blur, Image.** Not offered: Box, Pixelate, Mute.
+- **Moving an overlay:** the video pauses and gives way to a still frame on which the box is dragged (canvas code of the Overlay panel). No dragging on mpv.
+- **Voice preview: per cue.** All cues together with the cuts: Draft render. Synced playback in Result view is the first addition after 0.1.0
+  if Draft turns out too slow for checking (idea: a second, audio-only mpv on output time, re-synced on seek, pause and segment borders).
+- **Render:** one standard quality (Balanced) + Draft 480p. No quality choice.
+- **ElevenLabs:** key, choose a voice, Generate. Later: advanced voice settings, quota.
+- **Files:** Open and Recent only. No menu of videos in the same folder, no import of `.cut.json`, no "Locate": a Recent entry that is gone says so and can
+  be removed.
+- **Timeline:** wheel zoom, Shift+wheel pan, Fit. No - / + buttons.
+- **Not cut on purpose:** undo, autosave, the cached picture, the warning for a cue in a removed part, the drift test.
+- Later: Save a copy (two versions of one edit); a "shared" ffmpeg build to shrink the zip (the user would download it; test first).
 
 ## Layout (from the mockup shown in chat)
 ```
 +--------------------------------------------------------------------------+
-| [icon] recording_12-22.mp4 v   Saved                    [undo]  [Render] |   Render = the only accent-coloured button
+| [icon] recording_12-22.mp4     Saved               [undo] [...] [Render] |   Render = the only accent-coloured button
 +---------------------------------------------------+----------------------+
 |                                                   | Inspector:           |
 |                 mpv preview                       | only the selected    |
 |                                                   | block, else Project  |
 +---------------------------------------------------+----------------------+
-| Add  Remove  Speed-up  Overlay  Voice          Result view   -  +   Fit  |
+| Add  Remove  Speed-up  Overlay  Voice          Result view         Fit  |
 |            0:00      0:40      1:20      2:00      2:40                   |
 | Remove          [##]                          [###]                      |
 | Speed-up             [ 3x      ]                                         |
@@ -49,14 +114,28 @@ Proposed by Claude, user did not object, never explicitly confirmed (mention whe
 | Voice                 [Cue 1   ]           [Cue 2]                       |
 +--------------------------------------------------------------------------+
 ```
-- Inspector states: Project (nothing selected: length before -> after, original sound, voice source, microphone), Remove, Speed-up (2x/3x/4x..),
-  Overlay (type, text, colour, size, image, position), Voice (text, takes, Record / Generate, fit), a warning with a fix button, Recording,
-  Render (quality, output, Start / Draft 480p), Rendering (step 1 Picture, step 2 Voice, Stop), Done (Play, Open folder).
+- Inspector states: Project (nothing selected: length before -> after, original sound, voice source, microphone), Remove, Speed-up (one factor for all blocks),
+  Overlay (Text / Blur / Image, colour, size, position), Voice (text, takes, Record / Generate, fit), a warning with a fix button, Recording,
+  Render (output, Start / Draft 480p), Rendering (step 1 Picture, step 2 Voice, Stop), Done (Play, Open folder).
 - No dialogs for rendering, no sidebar, no log console on screen (a log file + "Details" on failure).
 - No Start/End flag on the playhead: `Start` / `End` buttons in the inspector take the playhead time; keys I / O / Delete stay.
 - Block colour marks the kind; each track also has a name and an icon. A problem block has a dashed outline and "!".
-- Start screen: "Open a video" + Recent. File name (top left) opens a menu: other videos of the same folder, Open.., Recent.
+- Start screen: "Open a video" + Recent. The Open dialog starts in the last folder.
 - Not drawn yet: ElevenLabs settings, the list of takes, overlay text style, image overlay, the "bin/ not found" screen. All go in the inspector.
+
+## Menu and Settings
+- **No menu bar.** One `...` button beside Render: Open video (Ctrl+O), Open file location, Settings (Ctrl+,), Keyboard
+  shortcuts (F1; the only place that explains I / O / Delete / wheel), About.
+- **Settings > ElevenLabs:** key (masked, last 4 characters), Change, Remove, Check, status.
+  - Stored where it already is today: the User environment variable `ELEVENLABS_API_KEY` (`HKCU` Environment), so the Voiceover panel uses the
+    same key. Never in the spec, `settings.json` or logs (D16 stays). It is plain text for programs running as this user, as it is now.
+  - `voiceover.api_key()` reads the process environment first, then the registry: after Change / Remove also update `os.environ`, else the old key stays
+    in use until a restart. Broadcast `WM_SETTINGCHANGE`; an already running vfast may still need a restart.
+  - Check makes only free read calls (account, voices, models) and tells apart: wrong key, missing permission, quota used up, no internet. A
+    restricted key can be valid without those read permissions (the user's key lacks Voices: Read and Models: Read); permission to generate is only proven by
+    the first Generate.
+  - Generate without a key shows the key field in the inspector.
+- **No Tools page:** a missing ffmpeg / ffprobe / mpv shows a clear error screen, nothing otherwise. Settings comes in phase 3.
 
 ## Files on disk
 - `<video base>.edit.json` beside the video: the spec (like `.cut.json`, through `core/sidecar.py`).
@@ -64,26 +143,31 @@ Proposed by Claude, user did not object, never explicitly confirmed (mention whe
 - **Trap:** the Voiceover panel stores takes in `<base>.voiceover/` named by cue id (`c1`, `t1`). The editor must use its own folder, else both
   overwrite each other's takes. `core.voiceover.cache_dir(video)` has the folder hard-coded: needs an additive way to choose it.
 - Recent list and last folder: own settings keys (`editor_*`) in `core/settings.py`.
-- Moved / renamed video: Recent offers "Locate..", and to bring the `.edit.json` + `.edit/` along from the old place.
+- Moved video: move the `.edit.json` and `.edit/` with it, then open it again.
 - Read-only folder: tell the user when the video is OPENED, not when saving fails.
-- Import on first open: offer to take over an existing `<base>.cut.json` (same source time). `.overlay.json` / `.voiceover.json` belong to the
-  cut result, on another clock: not imported in 0.1.0.
+- Specs of the old panels are not imported.
+
+### Saving
+- `SpecSession` as in the other panels: written ~0.5 s after the last change, atomically (temp file, then replace), and flushed when switching video or closing.
+  A crash loses at most that last change. An unreadable file is moved to `.bak`.
+- Takes are their own files from the moment they are recorded; an interrupted recording can be recovered (`vo_record.leftovers`).
+- Header: "Saved", or a warning when saving fails (`save_error`).
+- Remember the last playhead position per video (settings, not the spec). Undo history ends when the app closes.
 
 ## Spec (`core/editspec.py`, version 1)
 ```
 {"version": 1,
  "remove":  [{"id": "r1", "start": "00:00:28.000", "end": "00:00:40.000"}],
- "fast":    [{"id": "f1", "start": "..", "end": "..", "factor": 3}],
+ "fast":    [{"id": "f1", "start": "..", "end": ".."}],
+ "fast_factor": "3",
  "fast_audio": "mute" | "keep",
  "overlay": [{"id": "o1", "type": "text", "start": "..", "end": "..", ...keys of core/overlay.py}],
  "voice":   {...the voiceover spec keys: engine, voice_id, model_id, recording, cues...},
- "original": "mute" | "quiet" | "keep",
+ "original": "mute" | "keep",
  "source":  {...fingerprint}}
 ```
 - **All times are SOURCE time.** A cue has a source start; its length is in OUTPUT time (speech is never sped up).
 - Reuse the sanitizers: `overlayspec.clean_effect`, `voiceover.sanitize_spec` for the `voice` part, `segspec` for ranges.
-- Factor per speed-up block (the mockup shows it in the block). `cut.plan_segments` / `build_filter` / `ranges_payload` + the Lua script have ONE global
-  factor today: either extend them additively, or start with one global factor. Decide in phase 1; recommended: extend.
 - Undo = snapshots of the spec (max ~100), one per finished gesture / typing pause. Undo never deletes or restores audio files; recordings are
   never deleted automatically.
 
@@ -106,21 +190,23 @@ Proposed by Claude, user did not object, never explicitly confirmed (mention whe
    - Graph through a file (`-/filter_complex`), not the command line (Windows 32k limit).
    - `<sig>` = hash of remove + fast + overlay + quality + source fingerprint + a pipeline version. Unchanged -> step 1 is skipped. Keep only the newest file
      (about as large as the result). Write to `.part`, rename when complete, so Stop never leaves a file that looks valid.
-2. **Voice + mux**: `voiceover.build_timeline_audio` with starts from `to_output` -> FLAC; then the original sound (muted / lowered in the cue spans) +
+2. **Voice + mux**: `voiceover.build_timeline_audio` with starts from `to_output` -> FLAC; then the original sound (muted in the cue spans unless Keep) +
    voice -> AAC, video `-c:v copy`. No `-shortest`. `build_mix_command` cannot be used as is (it drops the original sound).
    - Without cues: step 2 is only the AAC encode + copy.
 - Narration changed only -> only step 2 runs. This answers the objection in [[timeline-migration]] ("every voice change would re-encode").
-- Overlay type `mute` acts on the original sound: handle it in step 2 with the same mute spans, not in the overlay graph.
-- Draft = the same pipeline at 480p, fastest preset, own signature. It is also the exact preview if the live one falls short.
+- Draft = the same pipeline at 480p, fastest preset, own signature. In 0.1.0 it is the way to check all voices with the cuts. Scale AFTER the
+  overlays (their coordinates are source pixels).
 - Output `<base>_edit.mp4` beside the video; never the source itself.
 
 ## Preview
 - Remove / Speed-up: exists (`vfast_ranges.lua`, Simulate) -> "Result view".
-- Overlays: **prototype P1.** Live in mpv with `set_filters` (single-input graph, source time; images via `movie=`). Dragging: mpv owns the mouse over the video,
-  so either a Lua mouse binding that reports positions, or fall back to the still-frame canvas of the Overlay panel.
-- Voice with Result view: **prototype P2.** Today's preview is one external track in the same mpv; in Result view it would be skipped, sped up
-  and muted together with the picture. Idea: a second, audio-only mpv plays the voice FLAC on OUTPUT time and is re-synced on seek, pause and at every
-  segment border. Measure the offset; target < 100 ms. Fallback for 0.1.0: Draft render, and cue-by-cue playback.
+- **Overlays: live in mpv**, source time. Tested 2026-12-23 12:06 with bin/mpv.exe on a generated video: the graph of `overlay.build_filter`, without its `[0:v]`
+  and `[outv]` labels, given as `--vf=lavfi=graph=...`: text, box and blur appeared and disappeared correctly at 5 / 12 / 17 / 30 / 45 s,
+  each reached with `--start` (so filter time = source time after a seek).
+  NOT tested: swapping the graph while playing (`MpvEmbed.set_filters`, as Effects does), images (mpv needs a single-input graph: `movie=`),
+  smoothness on a long real recording, the embedded window.
+- Text files of `drawtext` must stay on disk while the preview uses them (the render uses a temp folder that is deleted).
+- Voice: play one cue (its clip, over the picture from the cue's start).
 
 ## Code layout
 ```
@@ -135,17 +221,16 @@ editor.spec, build-editor.bat
   New block styles are added to `STYLES`, existing ones untouched.
 - Keep files small: no second 1700-line panel.
 
-## Phases (stop and ask after each)
-0. **Before starting:** user click-tests Cut and Trim, then the uncommitted timeline work is committed (only when the user asks for the commit).
-   The editor builds on that timeline.
-1. **Prototypes + engine.** P1 and P2 as throw-away scripts in the scratchpad; report what works. Then `timemap`, `editspec`, `edit_render` with
+## Phases (one autonomous run, E14)
+0. Skipped by the user's choice: the timeline work the editor builds on is neither click-tested by the user nor committed. Expect and report timeline bugs.
+1. **Live-overlay check + engine.** First the untested overlay points under Preview, with a throw-away script. Then `timemap`, `editspec`, `edit_render` with
    tests on real ffmpeg: drift test, overlay position and time after a cut, voice onset after cuts and 3x, sound muted only under cues, cache reuse
    (second render with changed text does not touch the picture), Stop leaves nothing half-done.
-2. **Window**: start screen, Recent, video, timeline, inspector for Project / Remove / Speed-up / Overlay, undo, warnings, Render.
-3. **Voice**: cue text + budget, Record with takes, ElevenLabs Generate, fit, sync per P2.
+2. **Window**: start screen, Recent, video, timeline, inspector for Project / Remove / Speed-up / Overlay, live overlays + still frame for moving, undo, warnings, Render.
+3. **Voice**: cue text + budget, Record with takes, play a cue, Settings with the ElevenLabs key, Generate, fit.
 4. **Finish**: Draft, keyboard pass, 760x520 and 1366x768 checks, error screens, long real recording (~55 min).
 5. **Packaging**, see below.
-Each phase: old test suite must stay green (446 tests on 2026-12-23), new tests, screenshots, then a click-test by the user.
+Each phase: old test suite must stay green (446 tests on 2026-12-23), new tests, screenshots. The user click-tests once, at the end.
 
 ## Packaging
 ```
@@ -165,7 +250,10 @@ vfast-editor/  vfast-editor.exe, _internal/, bin/ (ffmpeg, ffprobe, mpv, models)
 
 ## Open questions
 - Voice source: the TTS route is still undecided ([[voiceover-engines]]). The editor can start with Recorded only.
-- Volume of "Quiet" (proposal: -18 dB).
 
 ## Change log
+- 2026-12-23 12:34: Phase 1 built (engine + tests), differences and handoff written; run stopped here by the user, phase 2 in a new session.
+- 2026-12-23 12:13: Name / version confirmed; autonomous run without commits; real recording (copy) for the long test.
+- 2026-12-23 12:10: Scope of 0.1.0 reduced (one speed factor, 3 overlay types, no synced voice preview); live overlays tested in mpv; autosave section.
+- 2026-12-23 12:02: No menu bar, `...` menu, Settings with the ElevenLabs key (environment variable, no Credential Manager).
 - 2026-12-23 11:56: Created; design agreed in chat, nothing built.

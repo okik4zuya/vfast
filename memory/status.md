@@ -5,24 +5,18 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-23 11:56
+  updated: 2026-12-23 12:34
 ---
 
 # vfast — Status
 
 ## Current state
 
-**2026-12-23 11:56. HEAD 003fce5, gui/VERSION 0.1.2. Uncommitted: timeline migration phases 1-3 and the additions below.**
-- Timeline migration: phases 1 (foundation), 2 (Trim) and 3 (Cut) of 4 done; Cut starts empty. Added on the user's request: player
-  keys on the timeline, <-> cursor over block edges, Start / End flag on the red playhead (Cut + Trim).
-- Transport buttons and hint texts removed in Cut, Trim, Voiceover on the user's request; 446 tests, one failed once in the full run (OK alone).
-- **vfast Editor: detailed plan written, nothing built** (separate app, current GUI stays) - [[vfast-editor]].
-- **Next: the user click-tests Cut and Trim (list in [[todo-list]]), then commit, then editor phase 1 after their yes.**
-- On hold, covered by the editor: timeline phase 4 (Overlay), overlay inside the Cut render - [[timeline-migration]].
-- Voiceover: phases 0-4 of 7 + Recorded R1/R2 done; user picks the TTS route; R3 click-tests - [[voiceover-engines]].
-- Cut speed-up ranges: Phases 1-2 of 4 done, not click-tested; Phase 3 waits for the user - [[cut-speed-ranges]].
-- Denoise presets: user still has to listen - [[denoise-voice-presets]].
-- Open: click-tests, installer rebuild - [[todo-list]].
+**2026-12-23 12:34. HEAD b4c25b2 (timeline phases 1-3 are in it), gui/VERSION 0.1.2.**
+- **vfast Editor 0.1.0: phase 1 (engine) built, nothing committed; phase 2 starts in a new session** - handoff in [[vfast-editor]].
+- Trim / Cut on the new timeline, not click-tested by the user - [[timeline-migration]].
+- Waiting for the user: TTS route [[voiceover-engines]], speed-up phase 3 [[cut-speed-ranges]], listening [[denoise-voice-presets]].
+- Open click-tests and rebuilds - [[todo-list]].
 
 ## Archive
 

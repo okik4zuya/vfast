@@ -664,8 +664,19 @@ def cue_hash(text: str, spec: dict) -> str:
     return hashlib.sha256(json.dumps(key, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:20]
 
 
+class VoiceHome(str):
+    """The video's path, with another folder for its clips and takes. Everything here takes the video only to find that
+    folder, so the vfast Editor keeps its takes apart from this panel's (both name them by cue id)."""
+    folder: str
+
+    def __new__(cls, video: str, folder: str):
+        self = super().__new__(cls, video)
+        self.folder = folder
+        return self
+
+
 def cache_dir(video: str) -> str:
-    return os.path.splitext(video)[0] + ".voiceover"
+    return getattr(video, "folder", None) or os.path.splitext(video)[0] + ".voiceover"
 
 
 def _ext(output_format: str) -> str:

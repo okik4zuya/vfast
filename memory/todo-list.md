@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-23 11:56
+  updated: 2026-12-23 12:34
 ---
 
 # vfast — To-Do
@@ -147,10 +147,10 @@ metadata:
 - [x] Cut, Trim, Voiceover: transport buttons and hint texts removed (user's request) - see [[timeline-migration]]
 - [ ] ON HOLD (covered by vfast Editor): timeline migration phase 4, Overlay - see [[timeline-migration]], [[vfast-editor]]
 - [ ] ON HOLD (covered by vfast Editor): overlay inside the Cut render - see [[timeline-migration]], [[vfast-editor]]
-- [ ] vfast Editor phase 0: user click-tests Cut and Trim, then commit the timeline work (when the user asks) - see [[vfast-editor]]
-- [ ] vfast Editor phase 1: prototypes P1 (overlay drag / live overlay in mpv) and P2 (voice in sync with Result view), then timemap, editspec, edit_render + tests - see [[vfast-editor]]
-- [ ] vfast Editor phase 2: window, start screen, timeline, inspector, undo, Render - see [[vfast-editor]]
-- [ ] vfast Editor phase 3: Voice (text, Record, Generate, sync) - see [[vfast-editor]]
+- [ ] vfast Editor: user click-test after the autonomous run of phases 1-5 (no commits during the run) - see [[vfast-editor]]
+- [x] vfast Editor phase 1: check live overlays in the embedded mpv (swap while playing, images, long recording), then timemap, editspec, edit_render + tests - see [[vfast-editor]]
+- [ ] vfast Editor phase 2 (new session; `gui/editor/` holds untested starter files): window, start screen, timeline, inspector, undo, Render - see [[vfast-editor]]
+- [ ] vfast Editor phase 3: Voice (text, Record, play a cue, ElevenLabs key in Settings, Generate) - see [[vfast-editor]]
 - [ ] vfast Editor phase 4: Draft, keyboard, small windows, error screens, long recording - see [[vfast-editor]]
 - [ ] vfast Editor phase 5: onedir build + zip, bin/ beside the exe - see [[vfast-editor]]
 - [x] gui/: embedded mpv mouse input — mpv's --wid window was WS_DISABLED; now enabled, click video = play/pause, OSC buttons/seekbar clickable, Tk keeps keyboard focus; real-click + 3 real-mpv tests - see [[cut-panel-mpv-embed]]

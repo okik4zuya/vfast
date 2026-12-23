@@ -56,7 +56,7 @@ def effect_problem(fx: dict) -> str | None:
 
 def _esc_path(p: str) -> str:
     """Path -> ffmpeg filter-option value (forward slashes, escaped drive colon, quoted)."""
-    return "'" + p.replace("\\", "/").replace(":", "\\:") + "'"
+    return "'" + p.replace("\\", "/").replace(":", "\\:").replace("'", "\\'\\''") + "'"
 
 
 def _t(value, default: float) -> float:
@@ -72,16 +72,26 @@ def _enable(start: float, end: float) -> str:
 
 
 def build_filter(effects: list[dict], has_audio: bool, offset: float = 0.0,
-                 first_image_input: int = 1, tmpdir: str = "", duration: float = 1e9):
+                 first_image_input: int = 1, tmpdir: str = "", duration: float = 1e9, *,
+                 input_label: str = "0:v", output_label: str = "outv", prefix: str = "",
+                 movie_images: bool = False):
     """Returns (filter_complex, image_paths, out_v_label, out_a_label_or_None).
 
     offset shifts effect times back (used when only a window of the input is processed).
+
+    For a graph that is only a part of a bigger one (core/edit_render.py) or that runs inside mpv
+    (core/live_overlay.py): input_label / output_label name the ends ("" = an unlabelled pad, what mpv wants);
+    prefix goes before every inner label and text file name; movie_images reads images with `movie=` instead of extra
+    inputs (then image_paths is empty).
     """
     parts = []
     images = []
-    cur = "0:v"
+    cur = input_label
     audio_filters = []
     n = 0
+
+    def pad(label: str) -> str:
+        return f"[{label}]" if label else ""
 
     for i, fx in enumerate(effects):
         kind = fx.get("type")
@@ -98,14 +108,14 @@ def build_filter(effects: list[dict], has_audio: bool, offset: float = 0.0,
             audio_filters.append(f"volume=0:{en}")
             continue
 
-        nxt = f"v{n + 1}"
+        nxt = f"{prefix}v{n + 1}"
         n += 1
         x, y = int(fx.get("x", 0)), int(fx.get("y", 0))
 
         if kind == "box":
             w, h = int(fx["w"]), int(fx["h"])
             color = fx.get("color", "black")
-            parts.append(f"[{cur}]drawbox=x={x}:y={y}:w={w}:h={h}:color={color}:t=fill:{en}[{nxt}]")
+            parts.append(f"{pad(cur)}drawbox=x={x}:y={y}:w={w}:h={h}:color={color}:t=fill:{en}[{nxt}]")
 
         elif kind in ("blur", "pixelate"):
             w, h = int(fx["w"]), int(fx["h"])
@@ -118,13 +128,13 @@ def build_filter(effects: list[dict], has_audio: bool, offset: float = 0.0,
                 proc = (f"scale=max(1\\,{w}/{b}):max(1\\,{h}/{b}),"
                         f"scale={w}:{h}:flags=neighbor")
             parts.append(
-                f"[{cur}]split[m{i}a][m{i}b];"
-                f"[m{i}b]crop={w}:{h}:{x}:{y},{proc}[m{i}c];"
-                f"[m{i}a][m{i}c]overlay={x}:{y}:{en}[{nxt}]"
+                f"{pad(cur)}split[{prefix}m{i}a][{prefix}m{i}b];"
+                f"[{prefix}m{i}b]crop={w}:{h}:{x}:{y},{proc}[{prefix}m{i}c];"
+                f"[{prefix}m{i}a][{prefix}m{i}c]overlay={x}:{y}:{en}[{nxt}]"
             )
 
         elif kind == "text":
-            tf = os.path.join(tmpdir, f"text{i}.txt")
+            tf = os.path.join(tmpdir, f"{prefix}text{i}.txt")
             with open(tf, "w", encoding="utf-8", newline="") as f:
                 f.write(fx["text"])
             font = fx.get("font", DEFAULT_FONT)
@@ -132,16 +142,22 @@ def build_filter(effects: list[dict], has_audio: bool, offset: float = 0.0,
                     f"fontsize={int(fx.get('size', 36))}:fontcolor={fx.get('color', 'white')}")
             if fx.get("bg"):
                 opts += f":box=1:boxcolor={fx['bg']}:boxborderw=10"
-            parts.append(f"[{cur}]drawtext={opts}:{en}[{nxt}]")
+            parts.append(f"{pad(cur)}drawtext={opts}:{en}[{nxt}]")
 
         elif kind == "image":
-            idx = first_image_input + len(images)
-            images.append(fx["path"])
+            if movie_images:
+                source = f"movie=filename={_esc_path(fx['path'])},"
+            else:
+                source = f"[{first_image_input + len(images)}:v]"
+                images.append(fx["path"])
             scale = ""
             if fx.get("w") or fx.get("h"):
                 scale = f"scale={int(fx.get('w', -1))}:{int(fx.get('h', -1))},"
-            parts.append(f"[{idx}:v]{scale}format=rgba[img{i}];"
-                         f"[{cur}][img{i}]overlay={x}:{y}:{en}[{nxt}]")
+            image = f"{source}{scale}format=rgba[{prefix}img{i}]"
+            over = f"{pad(cur)}[{prefix}img{i}]overlay={x}:{y}:{en}[{nxt}]"
+            if not cur:                            # an unlabelled input pad must be the first one of the graph
+                over = f"null[{prefix}in{i}];[{prefix}in{i}][{prefix}img{i}]overlay={x}:{y}:{en}[{nxt}]"
+            parts.append(f"{image};{over}")
 
         cur = nxt
 
@@ -152,11 +168,8 @@ def build_filter(effects: list[dict], has_audio: bool, offset: float = 0.0,
     elif has_audio:
         out_a = "0:a"
 
-    if cur == "0:v":
-        parts.append("[0:v]null[outv]")
-    else:
-        parts.append(f"[{cur}]null[outv]")
-    return ";".join(parts), images, "[outv]", out_a
+    parts.append(f"{pad(cur)}null{pad(output_label)}")
+    return ";".join(parts), images, pad(output_label), out_a
 
 
 def _run(cmd: list[str], log) -> bool:
