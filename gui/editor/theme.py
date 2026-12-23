@@ -9,7 +9,7 @@ TEXT, MUTED, OFF = "#ececec", "#a5a7ab", "#5e6166"
 ACCENT, ACCENT_TEXT, ACCENT_HOVER = "#378add", "#042c53", "#85b7eb"
 DANGER = "#f09595"
 WARN_BG, WARN_TEXT = "#633806", "#fac775"
-BAD = "#e24b4a"
+BAD, REC = "#e24b4a", "#ff6b6b"
 # (fill, text) per track
 TRACK = {"remove": ("#791f1f", "#f7c1c1"), "fast": ("#085041", "#9fe1cb"), "overlay": ("#3c3489", "#cecbf6"),
          "voice": ("#633806", "#fac775")}
@@ -53,6 +53,13 @@ def choice(parent, values: list[str], command):
                                   unselected_hover_color=HOVER, text_color=TEXT, font=font(12))
 
 
+def dropdown(parent, command):
+    """One of a list that can be long; the caller sets `values` and the shown text."""
+    return ctk.CTkOptionMenu(parent, values=[], command=command, height=28, corner_radius=6, fg_color=RAISED, button_color=RAISED,
+                             button_hover_color=HOVER, text_color=TEXT, font=font(12), dropdown_font=font(12), dynamic_resizing=False,
+                             dropdown_fg_color="#212327", dropdown_hover_color=RAISED, dropdown_text_color=TEXT, anchor="w")
+
+
 def menu(parent) -> tk.Menu:
     return tk.Menu(parent, tearoff=0, bg="#212327", fg=TEXT, activebackground=RAISED, activeforeground=TEXT,
                    disabledforeground=OFF, bd=0, relief="flat", font=("Segoe UI", 9))
@@ -72,3 +79,18 @@ def clock(seconds: float) -> str:
     h, rest = divmod(int(t), 3600)
     tail = f"{rest % 60:02d}.{round((t - int(t)) * 10)}"
     return f"{h}:{rest // 60:02d}:{tail}" if h else f"{rest // 60}:{tail}"
+
+
+class Textbox(ctk.CTkTextbox):
+    """CTkTextbox checks its scrollbars in an endless timer and leaves the last one behind when it is destroyed. Tcl then calls it
+    by a name that tkinter may have given to another function by then (seen: a key binding was called without its event)."""
+
+    def after(self, ms, func=None, *args):
+        job = super().after(ms, func, *args)
+        self._jobs = [*getattr(self, "_jobs", [])[-9:], job]
+        return job
+
+    def destroy(self):
+        for job in self._jobs:
+            self.after_cancel(job)
+        super().destroy()

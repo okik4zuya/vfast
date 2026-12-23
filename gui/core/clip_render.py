@@ -1,0 +1,542 @@
+"""Render of an edit made of clips (core/clipspec.py): one small encode per clip, joined without encoding. No tkinter.
+
+    1 Picture  <base>.edit/clips/<quality>-<sig>.mp4   each clip with its overlays: project size and rate, exact frames
+    2 Voice    <base>.edit/voice-<sig>.flac            the cues on final time (core/voiceover.py)
+               -> the output                           the clip files copied one after another + original sound, cut to
+                                                       exact samples and fed through a pipe, + voice -> AAC
+
+`sig` covers what is seen in a clip, not where it stands: another order, a copy or other narration encodes nothing, one
+changed clip encodes one. Files are written as `.part` and renamed when complete, so after a Stop the finished clips are
+used again. Clip files nobody uses are deleted after a successful render.
+
+Frames: ffmpeg starts at a key frame well before the clip and hands over everything from there with its time stamps;
+`fps=round=up` then takes, for each project frame, the last one at or before its moment (core/sequence.py). So variable
+frame rates, missing frames and other rates need no special care.
+"""
+import hashlib
+import json
+import os
+import shutil
+import struct
+import subprocess
+import tempfile
+from dataclasses import dataclass, replace
+from fractions import Fraction
+
+from core import clipspec as cs
+from core import edit_render as er
+from core import voiceover as vo
+from core.cut import atempo_chain
+from core.edit_render import RenderError, Result, Stopped, _FLAGS, _remove, sound_graph
+from core.overlay import build_filter
+from core.overlay_assets import picture_effect
+from core.paths import ffmpeg_path, ffprobe_path
+from core.sequence import Media, Placed, Sequence
+
+PIPELINE_VERSION = 1
+LEAD = 0.5                   # s before a clip at which ffmpeg starts at the latest (open GOPs; sound decoders warm up)
+FADE = 0.005                 # s of fade at both ends of a piece of original sound: a hard cut clicks
+SAMPLE = 4                   # bytes: 16 bit, stereo
+
+
+# ---- files -----------------------------------------------------------------------------------------------------
+def _fraction(text, default=Fraction(0)) -> Fraction:
+    try:
+        return Fraction(str(text).replace(":", "/"))
+    except (ValueError, ZeroDivisionError):
+        return default
+
+
+def _seconds(text) -> float:
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def probe_media(path: str) -> Media:
+    """Raises RenderError when the file has no video that can be read."""
+    src = er.probe(path)
+    try:
+        out = subprocess.run([ffprobe_path(), "-v", "error", "-show_entries",
+                              "format=start_time:stream=codec_type,start_time,sample_aspect_ratio,pix_fmt,color_range,color_space,"
+                              "color_primaries,color_transfer:stream_disposition=attached_pic", "-of", "json", path],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=_FLAGS)
+        data = json.loads(out.stdout or "{}")
+    except (OSError, ValueError) as exc:
+        raise RenderError(f"cannot read the video ({exc})") from exc
+    v = next(s for s in data["streams"] if s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic"))
+    begin = _seconds((data.get("format") or {}).get("start_time"))
+    sar = _fraction(v.get("sample_aspect_ratio", "1:1"), Fraction(1))
+    sar = sar if sar > 0 else Fraction(1)
+    colors = tuple("" if v.get(k) in (None, "unknown", "reserved") else v[k]
+                   for k in ("color_range", "color_space", "color_primaries", "color_transfer"))
+    return Media(path, src.duration, src.width, src.height, src.fps, src.codec, src.has_audio, src.rate, src.layout, src.rotation,
+                 round(max(_seconds(v.get("start_time")) - begin, 0.0), 6), begin, 1 / sar if src.rotation in (90, 270) else sar,
+                 v.get("pix_fmt", ""), colors)
+
+
+def load_media(video: str, spec: dict, main: Media | None = None) -> dict[str, Media]:
+    """file id -> Media of every file of the edit. Only m1 must be there; one that cannot be read is `missing`."""
+    main = main or probe_media(video)
+    out = {cs.MAIN: main}
+    for f in spec["files"]:
+        if f["id"] != cs.MAIN:
+            path = cs.real_path(video, f)
+            try:
+                out[f["id"]] = probe_media(path)
+            except RenderError:
+                out[f["id"]] = cs.missing_media(path, f["source"], main.fps)
+    return out
+
+
+# ---- picture ------------------------------------------------------------------------------------------------------
+def fit_box(m: Media, main: Media) -> tuple[int, int, int, int]:
+    """(w, h, x, y): where a file's picture goes in the project's frame, in whole even pixels, bars round it."""
+    W, H = main.width, main.height
+    if (m.width, m.height, m.sar) == (W, H, main.sar):
+        return W, H, 0, 0
+    aspect = Fraction(m.width, m.height) * m.sar / main.sar            # width : height in pixels of the project
+    w, h = (W, W / aspect) if aspect >= Fraction(W, H) else (H * aspect, H)
+    w, h = (min(max(round(x / 2) * 2, 2), full) for x, full in ((w, W), (h, H)))
+    return w, h, (W - w) // 4 * 2, (H - h) // 4 * 2
+
+
+def _rgb(m: Media) -> bool:
+    return m.pix_fmt.startswith(("rgb", "bgr", "gbr", "argb", "abgr", "0rgb", "0bgr", "pal"))
+
+
+def _matrix(m: Media) -> str:
+    """What a player assumes when the file does not say it."""
+    known = "" if _rgb(m) else m.colors[1]
+    return known or ("bt709" if m.width >= 1280 or m.height > 576 else "smpte170m")
+
+
+def _full_range(m: Media) -> bool:
+    return not _rgb(m) and (m.colors[0] in ("pc", "jpeg", "full") or m.pix_fmt.startswith("yuvj"))
+
+
+def fit_filters(m: Media, main: Media) -> str:
+    """Any picture -> the project's size, pixel format and colours. The colour tags are written out in full, also as
+    "unknown": they end up in the header of the clip file, and that must be the same in all of them."""
+    w, h, x, y = fit_box(m, main)
+    out = []
+    if m.path != main.path or _rgb(main):
+        source = "" if _rgb(m) else f":in_color_matrix={_matrix(m)}:in_range={'pc' if _full_range(m) else 'tv'}"
+        out.append(f"scale={w}:{h}{source}:out_color_matrix={_matrix(main)}:out_range={'pc' if _full_range(main) else 'tv'}")
+    out.append("format=yuv420p")
+    if (w, h) != (main.width, main.height):
+        out.append(f"pad={main.width}:{main.height}:{x}:{y}")
+    _, matrix, primaries, transfer = ("",) * 4 if _rgb(main) else main.colors
+    rng = "pc" if _full_range(main) else "tv" if main.colors[0] and not _rgb(main) else "unknown"
+    out.append(f"setsar={main.sar.numerator}/{main.sar.denominator}")
+    out.append(f"setparams=range={rng}:colorspace={matrix or 'unknown'}:color_primaries={primaries or 'unknown'}"
+               f":color_trc={transfer or 'unknown'}:chroma_location=left")
+    return ",".join(out)
+
+
+def pick_filters(seq: Sequence, p: Placed, seek: float) -> str:
+    """Exactly p.n frames at the project's rate out of what ffmpeg reads from `seek` on."""
+    c = p.clip
+    at = c.start + seq.slack(c.file) - seek
+    speed = "" if c.speed == 1 else f"/{c.speed:.6g}"
+    return (f"settb=AVTB,setpts='(PTS-{at:.6f}/TB){speed}',fps={seq.fps}:start_time=0:round=up,"
+            f"tpad=stop=-1:stop_mode=clone,trim=end_frame={p.n}")
+
+
+def output_size(main: Media, quality: str) -> tuple[int, int]:
+    W, H = main.width // 2 * 2, main.height // 2 * 2
+    if quality == "draft" and H > er.DRAFT_HEIGHT:
+        return max(round(main.width * er.DRAFT_HEIGHT / main.height / 2) * 2, 2), er.DRAFT_HEIGHT
+    return W, H
+
+
+def timescale(fps: Fraction) -> int:
+    """Ticks per second in which a frame is a whole number, fine enough for the joined file (30 fps: 15360)."""
+    k = 1
+    while fps.numerator * k < 10000:
+        k *= 2
+    return fps.numerator * k
+
+
+@dataclass
+class ClipJob:
+    placed: Placed
+    graph: str
+    seek: float
+    sig: str
+
+
+def clip_job(spec: dict, seq: Sequence, p: Placed, quality: str, folder: str) -> ClipJob:
+    """What has to be encoded for one clip; the pictures of its overlays are written into `folder`."""
+    m, main, fps = seq.media[p.clip.file], seq.media[cs.MAIN], float(seq.fps)
+    effects = []
+    for look, a, b in cs.clip_overlays(spec, seq, p.clip.id):
+        ready = picture_effect(dict(look, start=max((a - 0.5) / fps, 0.0), end=(b - 0.5) / fps), folder)
+        if ready:
+            if ready.get("path"):
+                ready["path"] = os.path.basename(ready["path"])
+            effects.append(ready)
+    seek = round(max(p.clip.start - LEAD, 0.0), 6)
+    parts = [f"[0:v]{pick_filters(seq, p, seek)},{fit_filters(m, main)}[fit]"]
+    label = "fit"
+    if effects:
+        parts.append(build_filter(effects, False, input_label="fit", output_label="over", prefix="o", movie_images=True)[0])
+        label = "over"
+    w, h = output_size(main, quality)
+    size = "" if (w, h) == (main.width, main.height) else f"scale={w}:{h},setsar={main.sar.numerator}/{main.sar.denominator},"
+    parts.append(f"[{label}]{size}format=yuv420p[outv]")
+    graph = ";\n".join(parts)
+    st = os.stat(m.path)
+    key = json.dumps([PIPELINE_VERSION, quality, er.QUALITY[quality], graph, seek, st.st_size, st.st_mtime])
+    return ClipJob(p, graph, seek, hashlib.sha256(key.encode("utf-8")).hexdigest()[:20])
+
+
+def untouched(spec: dict, seq: Sequence, quality: str) -> bool:
+    """The whole video as it is: its own picture is copied."""
+    m = seq.media[cs.MAIN]
+    if len(seq.items) != 1 or quality != "full":
+        return False
+    p = seq.items[0]
+    return (p.clip.file == cs.MAIN and p.clip.speed == 1 and p.clip.start <= m.first + seq.slack(cs.MAIN)
+            and p.clip.end >= m.end - seq.slack(cs.MAIN) and not cs.clip_overlays(spec, seq, p.clip.id)
+            and m.codec in er.COPY_CODECS and os.path.splitext(m.path)[1].lower() in er.COPY_EXTS)
+
+
+# ---- clip files -----------------------------------------------------------------------------------------------------
+def clips_dir(video: str) -> str:
+    return os.path.join(cs.work_dir(video), "clips")
+
+
+def mp4_info(path: str) -> tuple[int, bytes] | None:
+    """(frames, decoder settings) of a clip file, read from its index. None = not a complete file.
+    Read here and not by ffprobe: 0.1 s for each of 100 finished clips would be the longest part of a render."""
+    def boxes(f, start, end):
+        while start + 8 <= end:
+            f.seek(start)
+            size, kind = struct.unpack(">I4s", f.read(8))
+            head = 8
+            if size == 1:
+                size, head = struct.unpack(">Q", f.read(8))[0], 16
+            size = size or end - start
+            if size < head or start + size > end:
+                return
+            yield kind, start + head, start + size
+            start += size
+
+    def find(f, start, end, *names):
+        for kind, a, b in boxes(f, start, end):
+            if kind == names[0]:
+                return (a, b) if len(names) == 1 else find(f, a, b, *names[1:])
+        return None
+
+    try:
+        total = os.path.getsize(path)
+        with open(path, "rb") as f:
+            table = find(f, 0, total, b"moov", b"trak", b"mdia", b"minf", b"stbl")
+            sizes, desc = (find(f, *table, k) for k in (b"stsz", b"stsd")) if table else (None, None)
+            if not sizes or not desc:
+                return None
+            f.seek(sizes[0] + 8)
+            count = struct.unpack(">I", f.read(4))[0]
+            f.seek(desc[0])
+            settings = f.read(desc[1] - desc[0])
+            k = settings.find(b"avcC")
+            return count, settings[k:k - 4 + struct.unpack(">I", settings[k - 4:k])[0]] if k >= 4 else b""
+    except (OSError, struct.error, TypeError):
+        return None
+
+
+# ---- original sound ---------------------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class SoundRun:
+    """Clips whose sound follows on without a cut (a split alone must not be heard)."""
+    file: str
+    start: float
+    end: float
+    speed: float
+    first: int                   # samples of the finished sound
+    last: int
+
+
+def sound_runs(seq: Sequence, rate: int) -> list[SoundRun]:
+    runs: list[SoundRun] = []
+    whole = True                 # the clip before lasts exactly its frames
+    for p in seq.items:
+        c = p.clip
+        a, b = (round(k * rate / seq.fps) for k in (p.out, p.out + p.n))
+        last = runs[-1] if runs else None
+        if last and whole and (last.file, last.speed) == (c.file, c.speed) and abs(last.end - c.start) < 1e-4:
+            runs[-1] = replace(last, end=c.end, last=b)
+        else:
+            runs.append(SoundRun(c.file, c.start, c.end, c.speed, a, b))
+        whole = abs(p.n * c.speed / float(seq.fps) - p.length) < 1e-3
+    return runs
+
+
+def sound_filters(run: SoundRun, rate: int, lead: float) -> str:
+    n = run.last - run.first
+    fade = min(max(round(FADE * rate), 1), max(n // 2, 1))
+    tempo = "" if run.speed == 1 else f"{atempo_chain(run.speed)},"
+    fmt = f"aformat=sample_fmts=s16:sample_rates={rate}:channel_layouts=stereo"
+    return (f"aresample={rate}:async=1:first_pts=0,{fmt},atrim=start_sample={round(lead * rate)}"
+            f":end_sample={round((lead + run.end - run.start) * rate)},asetpts=PTS-STARTPTS,{tempo}{fmt},apad=whole_len={n},"
+            f"atrim=end_sample={n},afade=t=in:ss=0:ns={fade},afade=t=out:ss={n - fade}:ns={fade}")
+
+
+# ---- running --------------------------------------------------------------------------------------------------------------
+@dataclass
+class ClipResult(Result):
+    encoded: int = 0             # clip files made in this render
+    reused: int = 0              # clips of the edit whose file was already there (a copy of a clip counts too)
+
+
+class ClipRender(er.Render):
+    """Same use as edit_render.Render: run() blocks, stop() from another thread, on_progress("picture" | "voice", 0..1)."""
+
+    def __init__(self, video: str, spec: dict, output: str = "", quality: str = "full",
+                 on_progress=lambda step, fraction: None):
+        super().__init__(video, spec, output, quality, self._relay)
+        self._tell = on_progress
+        self._share = (0.0, 0.0)             # of the picture: done before this clip, this clip
+        self._helper = None
+
+    def _relay(self, step: str, fraction: float):
+        if step == "clip":
+            step, fraction = "picture", self._share[0] + self._share[1] * fraction
+        self._tell(step, fraction)
+
+    def stop(self):
+        super().stop()
+        proc = self._helper
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
+    def run(self) -> ClipResult:
+        self._res = ClipResult(output=self.output)
+        res = super().run()
+        for k in ("ok", "stopped", "error"):
+            setattr(self._res, k, getattr(res, k))
+        return self._res
+
+    def _run(self, _res):
+        res = self._res
+        media = load_media(self.video, self.spec)
+        seq = cs.sequence_of(self.spec, media)
+        if not seq.items:
+            raise RenderError("everything is removed: there is nothing to render")
+        for p in seq.items:
+            m = media[p.clip.file]
+            if m.missing:
+                raise RenderError(f"a file of this edit is gone: {m.path}")
+            if os.path.normcase(os.path.abspath(self.output)) == os.path.normcase(os.path.abspath(m.path)):
+                raise RenderError("the output must not be a file that is used in the edit")
+        with tempfile.TemporaryDirectory(prefix="vfast-editor-render-", ignore_cleanup_errors=True) as tmp:
+            if untouched(self.spec, seq, self.quality):
+                picture, res.picture, files = ["-i", os.path.abspath(self.video)], "copied", None
+            else:
+                files = self._clips(seq, tmp, res)
+                with open(os.path.join(tmp, "clips.txt"), "w", encoding="utf-8") as f:
+                    f.writelines("file '{}'\n".format(path.replace(os.sep, "/").replace("'", "'\\''")) for path in files)
+                picture = ["-f", "concat", "-safe", "0", "-i", "clips.txt"]
+            self.on_progress("picture", 1.0)
+            self._finish(seq, picture, files is not None, tmp, res)
+        if files is not None:
+            self._tidy({os.path.basename(p) for p in files})
+        self.on_progress("voice", 1.0)
+
+    # ---- step 1 -------------------------------------------------------------------------------------------------
+    def _clips(self, seq: Sequence, tmp: str, res: ClipResult) -> list[str]:
+        """The clip files in the order of the track, made where there is none yet."""
+        folder = clips_dir(self.video)
+        os.makedirs(folder, exist_ok=True)
+        jobs = [clip_job(self.spec, seq, p, self.quality, tmp) for p in seq.items]
+        files = [os.path.join(folder, f"{self.quality}-{j.sig}.mp4") for j in jobs]
+        info = {}
+        for j, path in zip(jobs, files):
+            if path not in info:
+                got = mp4_info(path)
+                info[path] = got if got and got[0] == j.placed.n else None
+        todo = sum(j.placed.n for j, path in {p: (j, p) for j, p in zip(jobs, files)}.values() if info[path] is None)
+        done = 0
+        for j, path in zip(jobs, files):
+            if info[path] is not None:
+                res.reused += 1
+                continue
+            self._share = (done / todo, j.placed.n / todo)
+            info[path] = self._encode(seq, j, path, tmp)
+            done += j.placed.n
+            res.encoded += 1
+        res.picture = "made" if res.encoded else "reused"
+        if len({settings for _, settings in info.values()}) > 1:       # one header serves the whole joined file
+            raise RenderError("the clips do not fit together (different encoder settings)")
+        return files
+
+    def _encode(self, seq: Sequence, job: ClipJob, path: str, tmp: str) -> tuple[int, bytes]:
+        part, n, ticks = path + ".part", job.placed.n, timescale(seq.fps)
+        with open(os.path.join(tmp, "graph.txt"), "w", encoding="utf-8") as f:
+            f.write(job.graph)
+        preset, crf = er.QUALITY[self.quality]
+        source = os.path.abspath(seq.media[job.placed.clip.file].path)
+        self._ffmpeg([*(["-noaccurate_seek", "-ss", f"{job.seek:.6f}"] if job.seek else []), "-i", source,
+                      "-/filter_complex", "graph.txt", "-map", "[outv]", "-frames:v", str(n), "-an", "-sn", "-dn",
+                      "-map_metadata", "-1", "-map_chapters", "-1", "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
+                      "-x264-params", "stitchable=1", "-video_track_timescale", str(ticks), "-movie_timescale", str(ticks),
+                      "-f", "mp4", os.path.abspath(part)], "clip", n / float(seq.fps), part, tmp)
+        got = mp4_info(part)
+        if not got or got[0] != n:
+            _remove(part)
+            raise RenderError(f"a clip came out with {got[0] if got else 0} frames instead of {n}")
+        os.replace(part, path)
+        return got
+
+    def _tidy(self, used: set[str]):
+        folder = clips_dir(self.video)
+        for name in os.listdir(folder):
+            if name.startswith(f"{self.quality}-") and name not in used:
+                _remove(os.path.join(folder, name))
+
+    # ---- step 2 --------------------------------------------------------------------------------------------------
+    def _voice(self, seq: Sequence, rate: int, res: ClipResult) -> tuple[str | None, list]:
+        """(the voice track or None, its placements)"""
+        total, home = seq.length, cs.voice_home(self.video)
+        plan = vo.mix_plan(cs.voice_out(self.spec, seq), home, total)
+        cues = cs.ordered_cues(self.spec, seq)
+        res.skipped = tuple(f"Cue {i + 1}: {cs.cue_problem(cues[i], seq) or why}" for i, why in plan.skipped)
+        if not plan.placements:
+            return None, []
+        sig = hashlib.sha256(f"{vo.preview_signature(plan.placements, total)}|{rate}".encode()).hexdigest()[:16]
+        voice = os.path.join(cs.work_dir(self.video), f"voice-{sig}.flac")
+        if not os.path.isfile(voice):
+            part = voice + ".part"
+            try:
+                vo.build_timeline_audio(plan.placements, total, part, rate, progress=lambda k, n: self._check())
+                self._check()
+                os.replace(part, voice)
+            finally:
+                _remove(part)
+        self._keep_only("voice-", voice)
+        return voice, plan.placements
+
+    def _finish(self, seq: Sequence, picture: list[str], joined: bool, tmp: str, res: ClipResult):
+        used = [seq.media[p.clip.file] for p in seq.items]
+        main, total = seq.media[cs.MAIN], seq.length
+        original = any(m.has_audio for m in used)
+        rate = main.rate if main.has_audio else next((m.rate for m in used if m.has_audio), 44100)
+        voice, placements = self._voice(seq, rate, res)
+        self.on_progress("voice", 0.1)
+        spans = er.cue_spans(placements, total) if self.spec["original"] != "keep" else []
+        graph = sound_graph(total, rate, original, voice is not None, spans)
+
+        sound = ["-f", "s16le", "-ar", str(rate), "-ac", "2", "-i", "pipe:0"] if original else []
+        track = ["-i", os.path.abspath(voice)] if voice else []
+        # sound_graph reads the original from input 0 and the voice from input 1
+        inputs, v = ([*sound, *track, *picture], 1 + bool(voice)) if original else ([*picture, *track], 0)
+        part = self.output + ".part"
+        cmd = [*inputs, "-map", f"{v}:v:0", "-c:v", "copy", "-map_metadata", "-1" if joined else str(v)]
+        if joined:                                   # the joined file's times come in microseconds: back onto the frames
+            ticks = timescale(seq.fps)
+            step = ticks * seq.fps.denominator // seq.fps.numerator
+            cmd += ["-bsf:v", f"setts=pts=round(PTS/{step})*{step}:dts=round(DTS/{step})*{step}", "-video_track_timescale", str(ticks)]
+        if graph:
+            with open(os.path.join(tmp, "graph.txt"), "w", encoding="utf-8") as f:
+                f.write(graph)
+            cmd += ["-/filter_complex", "graph.txt", "-map", "[out]", "-c:a", "aac", "-b:a", "192k"]
+        cmd += ["-movflags", "+faststart", "-f", "mp4", os.path.abspath(part)]
+        if original:
+            self._feed(cmd, seq, rate, part, tmp)
+        else:
+            self._ffmpeg(cmd, "voice", total, part, tmp, 0.1)
+        try:
+            os.replace(part, self.output)
+        except OSError as exc:
+            _remove(part)
+            raise RenderError(f"cannot write {os.path.basename(self.output)}: is it open in a player?") from exc
+
+    def _feed(self, args: list[str], seq: Sequence, rate: int, part: str, cwd: str):
+        """Runs ffmpeg and gives it the original sound, piece by piece; `part` is removed unless it finished."""
+        self._check()
+        cmd = [ffmpeg_path(), "-hide_banner", "-nostats", "-y", *args]
+        self._log.write(subprocess.list2cmdline(cmd) + "\n")
+        self._log.flush()
+        ok, size = False, round(seq.frames * rate / seq.fps) * SAMPLE
+        try:
+            self._proc = proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self._log,
+                                                 creationflags=_FLAGS)
+            try:
+                sent = 0
+                for data in self._original(seq, rate):
+                    self._check()
+                    proc.stdin.write(data)
+                    sent += len(data)
+                    self.on_progress("voice", 0.1 + 0.85 * sent / max(size, 1))
+                proc.stdin.close()
+            except (BrokenPipeError, OSError):       # ffmpeg ended first: its own words say why
+                pass
+            finally:
+                if self._stop.is_set() and proc.poll() is None:
+                    proc.terminate()
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+                proc.wait()
+            self._check()
+            if proc.returncode != 0:
+                raise RenderError(self._last_words())
+            ok = True
+        finally:
+            self._proc = None
+            if not ok:
+                _remove(part)
+
+    def _original(self, seq: Sequence, rate: int):
+        """The original sound of the whole edit as raw 16 bit stereo, exact to the sample."""
+        for run in sound_runs(seq, rate):
+            m, need = seq.media[run.file], (run.last - run.first) * SAMPLE
+            if m.has_audio and (run.speed == 1 or self.spec["fast_audio"] == "keep"):
+                lead = min(LEAD, run.start)
+                cmd = [ffmpeg_path(), "-v", "error", "-nostdin", "-ss", f"{run.start - lead:.6f}",
+                       "-t", f"{lead + run.end - run.start + 0.5:.6f}", "-i", os.path.abspath(m.path), "-map", "0:a:0", "-af",
+                       sound_filters(run, rate, lead), "-f", "s16le", "-"]
+                self._helper = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=self._log,
+                                                creationflags=_FLAGS)
+                try:
+                    while need > 0:
+                        self._check()
+                        data = self._helper.stdout.read(min(1 << 17, need))
+                        if not data:
+                            break
+                        need -= len(data)
+                        yield data
+                finally:
+                    self._helper.stdout.close()
+                    if self._helper.poll() is None and need > 0:
+                        self._helper.terminate()
+                    code = self._helper.wait()
+                    self._helper = None
+                self._check()
+                if code and need > 0:
+                    raise RenderError(f"the sound of {os.path.basename(m.path)} cannot be read")
+            while need > 0:
+                self._check()
+                yield bytes(min(1 << 17, need))
+                need -= min(1 << 17, need)
+
+
+def silence_file(folder: str, seconds: float) -> str:
+    """Silence for core/sequence.edl, at least `seconds` long, made once (an hour is about 0.6 MB)."""
+    minutes = int(max(seconds, 1.0) // 60) + 1
+    path = os.path.join(folder, f"silence-{minutes}.flac")
+    if not os.path.isfile(path):
+        os.makedirs(folder, exist_ok=True)
+        r = subprocess.run([ffmpeg_path(), "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", str(minutes * 60),
+                            "-c:a", "flac", "-f", "flac", path + ".part"], stdin=subprocess.DEVNULL, capture_output=True, creationflags=_FLAGS)
+        if r.returncode:
+            _remove(path + ".part")
+            raise RenderError("cannot write the silence file")
+        os.replace(path + ".part", path)
+    return path

@@ -1,4 +1,5 @@
 """The window: start screen or one open video, and the keys."""
+import gc
 import os
 import queue
 import sys
@@ -12,6 +13,7 @@ from core.paths import ffmpeg_path, ffprobe_path, mpv_path
 from editor import recent, theme
 from editor.edit_timeline import focus_is_text
 from editor.inspector.project import ShortcutsPage
+from editor.inspector.settings import SettingsPage
 from editor.model import EditModel
 from editor.start_screen import StartScreen
 from editor.workspace import Workspace
@@ -46,7 +48,22 @@ class EditorWindow(ctk.CTk):
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self._bind_keys()
         self._poll_job = self.after(30, self._run_calls)
+        gc.disable()                      # see _tidy
+        self._tidied = 0
+        self.after(1000, self._tidy)
         self.show_start()
+
+    def _tidy(self):
+        """Python's cycle collector runs in whatever thread happens to be active. There it deletes the fonts of closed pages,
+        which asks this thread for Tk; when this thread is just waiting for that one to start, the window hangs for good (seen in
+        phase 3). So it only runs here."""
+        self._tidied += 1
+        gc.collect(2 if self._tidied % 20 == 0 else 1)
+        self.after(1000, self._tidy)
+
+    def destroy(self):
+        super().destroy()
+        gc.enable()
 
     # ---- calls from other threads -----------------------------------------------------------------------------
     def post(self, fn):
@@ -141,6 +158,9 @@ class EditorWindow(ctk.CTk):
             self.bind(seq, lambda e, s=s: self._key(e, lambda ws: ws.step(s)))
         for key, is_start in (("i", True), ("I", True), ("o", False), ("O", False)):
             self.bind(f"<KeyPress-{key}>", lambda e, s=is_start: self._key(e, lambda ws: ws.mark(s)))
+        for key in ("r", "R"):
+            self.bind(f"<KeyPress-{key}>", lambda e: self._key(e, lambda ws: ws.record_key()))
+        self.bind("<Control-comma>", lambda e: self._command(lambda ws: ws.show_page(SettingsPage)))
         for key in ("z", "Z"):                                      # Caps Lock gives Z too: the Shift bit tells
             self.bind(f"<Control-{key}>", lambda e: self._command(lambda ws: ws.redo() if e.state & 1 else ws.undo()))
         for key in ("y", "Y"):

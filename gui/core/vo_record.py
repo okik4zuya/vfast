@@ -41,6 +41,10 @@ class RecordError(Exception):
     pass
 
 
+class NoSpeech(RecordError):
+    """The recording is readable, but nobody speaks in it."""
+
+
 # ---- commands -----------------------------------------------------------------------------------------------
 def dshow_input(mic: str) -> list[str]:
     """ffmpeg input args for a Windows (DirectShow) microphone, as listed by screen_record.list_microphones."""
@@ -80,6 +84,31 @@ def leftovers(video: str) -> list[tuple[str, str, str]]:
         if m:
             out.append((m.group(1), m.group(2), os.path.join(folder, name)))
     return out
+
+
+_job = None
+
+
+def tied_popen(cmd: list[str], **kw) -> subprocess.Popen:
+    """For TakeRecorder(popen=...): the capture ends when this program ends, also when it crashes (ffmpeg alone would go on
+    listening to the microphone), and what was said is on the disk within about half a second."""
+    global _job
+    proc = subprocess.Popen([*cmd[:-1], "-cluster_time_limit", "400", "-flush_packets", "1", cmd[-1]], **kw)
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateJobObjectW.restype = wintypes.HANDLE
+        k.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        if _job is None:
+            _job = k.CreateJobObjectW(None, None)
+            info = (ctypes.c_uint32 * (36 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28))()   # ..EXTENDED_LIMIT_INFORMATION
+            info[4] = 0x2000                             # LimitFlags: kill the processes when the last handle is closed
+            k.SetInformationJobObject(_job, 9, info, ctypes.sizeof(info))
+        k.AssignProcessToJobObject(_job, int(proc._handle))
+    return proc
 
 
 # ---- recorder -----------------------------------------------------------------------------------------------
@@ -240,21 +269,18 @@ def level_advice(t: TakeLevels) -> str:
     return ""
 
 
-def _esc(path: str) -> str:
-    return path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
-
-
 def analyze_take(path: str) -> TakeLevels:
     """Per-LEVEL_WIN RMS levels of the raw take (one ffmpeg pass), then find_speech."""
     levels_file = path + ".levels.txt"
     graph = (f"aresample={SAMPLE_RATE},aformat=channel_layouts=mono,"
              f"asetnsamples=n={int(SAMPLE_RATE * LEVEL_WIN)}:p=0,astats=metadata=1:reset=1,"
-             f"ametadata=mode=print:key=lavfi.astats.Overall.RMS_level:file='{_esc(levels_file)}'")
+             f"ametadata=mode=print:key=lavfi.astats.Overall.RMS_level:file='{os.path.basename(levels_file)}'")   # by name, from its folder: a folder
+    # like "it's a test" cannot be quoted in a filter
     try:
-        proc = subprocess.run([ffmpeg_path(), "-hide_banner", "-nostats", "-v", "error", "-y", "-i", path,
+        proc = subprocess.run([ffmpeg_path(), "-hide_banner", "-nostats", "-v", "error", "-y", "-i", os.path.abspath(path),
                                "-af", graph, "-f", "null", "-"],
                               capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              creationflags=_CREATE_NO_WINDOW)
+                              cwd=os.path.dirname(os.path.abspath(path)), creationflags=_CREATE_NO_WINDOW)
         if proc.returncode != 0:
             raise RecordError(proc.stderr.strip()[-400:] or "ffmpeg analysis failed")
         with open(levels_file, encoding="utf-8") as f:
@@ -303,7 +329,7 @@ def make_take(raw: str, video: str, cue_id: str, take_id: str, text: str, record
     rec = recording or vo.DEFAULT_RECORDING
     levels = analyze_take(raw)
     if not levels.found:
-        raise RecordError(level_advice(levels))
+        raise NoSpeech(level_advice(levels))
     start, end = trim_window(levels)
     clean, gain = rec.get("clean", "off"), float(rec.get("gain_db", 0.0) or 0.0)
     analysis = None

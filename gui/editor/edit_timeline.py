@@ -10,7 +10,6 @@ from typing import Callable, Optional
 
 from core import editspec as es
 from core import timeline_geom as tg
-from core import voiceover as vo
 from editor import theme
 from editor.model import TRACKS, EditModel
 from widgets.timeline_view import FONT, LABEL_FONT, TimelineView
@@ -81,7 +80,7 @@ class EditTimeline(TimelineView):
 
     def _voice_span(self, cue: dict):
         m = self.model
-        seconds, _ = es.cue_seconds(cue, m.spec["voice"], m.home, vo.DEFAULT_RATE)
+        seconds, _ = es.cue_seconds(cue, m.spec["voice"], m.home, m.rate)
         return es.cue_block(cue, seconds, m.tmap)
 
     @staticmethod

@@ -1,8 +1,8 @@
-"""Pages of a selected Remove, Speed-up or Voice block."""
+"""Pages of a selected Remove or Speed-up block (a cue: voice.py)."""
 from core.cut import FACTOR_MAX, FACTOR_MIN
 from core import editspec as es
 from editor import theme
-from editor.inspector.base import WRAP, BlockPage
+from editor.inspector.base import BlockPage
 
 
 class RemovePage(BlockPage):
@@ -39,17 +39,3 @@ class FastPage(BlockPage):
         now = f"{es.factor_of(self.model.spec):g}x"
         self.speed.set(now if now in self.SPEEDS else "")
         self.sound.set(self.model.spec["fast_audio"].capitalize())
-
-
-class VoicePage(BlockPage):
-    """Phase 2: only where the cue starts. Text, takes, Record and Generate come in phase 3."""
-
-    def build(self):
-        self.times(end=False)
-        self.words = theme.label(self, "", wrap=WRAP)
-        self.words.pack(fill="x", pady=(8, 0))
-        theme.button(self, "Delete", lambda: self.model.delete(self.track, self.row_id), "danger").pack(anchor="w", pady=(14, 0))
-
-    def sync(self):
-        super().sync()
-        self.words.configure(text=str(self.data.get("text") or ""))

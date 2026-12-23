@@ -19,6 +19,8 @@ from core.edit_render import probe  # noqa: E402
 from core.mpv_ipc import query_property, send_command  # noqa: E402
 from core.overlay_assets import effect_size  # noqa: E402
 from core.paths import ffmpeg_path, mpv_path  # noqa: E402
+from tests.test_editor_voice import FakeEleven  # noqa: E402
+from tests.test_editor_window import FakeRegistry  # noqa: E402
 
 NOWIN = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 W, H, FPS, SECONDS = 640, 360, 30, 40
@@ -59,8 +61,12 @@ class WholeJob(unittest.TestCase):
         self.logo = os.path.join(self.dir, "logo.png")
         Image.new("RGB", (100, 50), "#ffffff").save(self.logo)
         env = mock.patch.dict(os.environ, {"VFAST_SETTINGS": os.path.join(self.dir, "settings.json")})
-        env.start()
-        self.addCleanup(env.stop)
+        # nothing of this computer: no key, no network, no microphone
+        for p in (env, mock.patch("editor.key_store.registry", FakeRegistry()),
+                  mock.patch("core.voiceover.urllib_transport", FakeEleven()), mock.patch("editor.recording.list_microphones", list)):
+            p.start()
+            self.addCleanup(p.stop)
+        os.environ.pop(vo.ENV_KEY, None)
 
     # ---- driving a window under its own mainloop ---------------------------------------------------------------
     def run_window(self, script):

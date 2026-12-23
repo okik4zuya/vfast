@@ -6,13 +6,15 @@ import customtkinter as ctk
 
 from editor import theme
 from editor.edit_timeline import EditTimeline
-from editor.inspector.blocks import FastPage, RemovePage, VoicePage
+from editor.inspector.blocks import FastPage, RemovePage
 from editor.inspector.overlay import OverlayPage
 from editor.inspector.project import AboutPage, ProjectPage, ShortcutsPage
 from editor.inspector.render import RenderPage
+from editor.inspector.settings import SettingsPage
+from editor.inspector.voice import CuePage
 from editor.stage import Stage
 
-PAGES = {"remove": RemovePage, "fast": FastPage, "overlay": OverlayPage, "voice": VoicePage}
+PAGES = {"remove": RemovePage, "fast": FastPage, "overlay": OverlayPage, "voice": CuePage}
 PANEL_W = 268
 
 
@@ -55,11 +57,13 @@ class Layout(ctk.CTkFrame):
         self.undo_button.pack(side="right", padx=2)
         for b in (self.undo_button, self.redo_button):
             b.configure(font=theme.font(16))
+        self.rec_button = theme.button(bar, "", self.stop_recording, "soft")
         self.saved = theme.label(bar, "Saved", muted=True)
         self.saved.pack(side="left")
         self.retry = theme.button(bar, "Try again", self.save_again, "soft")
         self.menu = theme.menu(self)
         for text, key, command in (("Open video…", "Ctrl+O", self.open_other), ("Open file location", "", self.open_location),
+                                   ("Settings", "Ctrl+,", lambda: self.show_page(SettingsPage)),
                                    ("Keyboard shortcuts", "F1", lambda: self.show_page(ShortcutsPage)),
                                    ("About", "", lambda: self.show_page(AboutPage))):
             self.menu.add_command(label=text, accelerator=key, command=command)
@@ -76,6 +80,7 @@ class Layout(ctk.CTkFrame):
         theme.button(bar, "Speed-up", lambda: self.add_here("fast")).pack(side="left")
         self.overlay_button = theme.button(bar, "Overlay ▾", lambda: self.popup_overlay(None))
         self.overlay_button.pack(side="left")
+        theme.button(bar, "Voice", lambda: self.add_here("voice")).pack(side="left")
         theme.button(bar, "Fit", lambda: self.timeline.zoom_full(), width=40).pack(side="right")
         self.result_button = theme.button(bar, "Result view", self.toggle_result)
         self.result_button.pack(side="right", padx=4)
@@ -114,6 +119,7 @@ class Layout(ctk.CTkFrame):
         if self.page is not None:
             self.page.commit()
             self.page.destroy()
+            self.page = None                       # building the next one lets Tk run idle calls: they must not find this one
         self.page = cls(self.panel, self, *args)
         self.page.pack(fill="x", padx=(2, 4))
         self.page.sync()

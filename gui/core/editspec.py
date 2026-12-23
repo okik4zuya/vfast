@@ -270,8 +270,15 @@ def warnings_of(spec: dict, tmap: TimeMap, home: str, current: dict | None = Non
     return out
 
 
+def after_speech(spec: dict, tmap: TimeMap, end: float) -> float | None:
+    """Source time at which the next cue can start when speech ends at output second `end`; None = no room left."""
+    t = end + spec["voice"]["breath"]
+    return tmap.to_source(t) if t < tmap.output_length - 0.1 else None
+
+
 def _cue_warnings(spec: dict, tmap: TimeMap, home: str) -> list[Warn]:
     out, voice = [], spec["voice"]
+    recorded = voice["engine"] == "recorded"
     placed = []            # (output start, output end, id, name) of the cues that have audio
     for c in voice["cues"]:
         name, s = block_name(spec, "voice", c["id"]), vo.time_or_none(c.get("start", ""))
@@ -284,20 +291,29 @@ def _cue_warnings(spec: dict, tmap: TimeMap, home: str) -> list[Warn]:
                             "Move after it" if to is not None else "", to))
         state = vo.clip_state(c, voice, home)
         if state == "missing":
-            out.append(Warn("audio_missing", "voice", c["id"], f"{name}: its audio file is gone."))
+            out.append(Warn("audio_missing", "voice", c["id"], f"{name}: its audio file is gone.",
+                            "Remove the take" if recorded else "Generate again"))
         elif state == "stale":
-            out.append(Warn("audio_stale", "voice", c["id"], f"{name}: the text changed after it was generated."))
+            out.append(Warn("audio_stale", "voice", c["id"], f"{name}: the text or the voice changed after it was generated.",
+                            "Generate again"))
         if state == "ok":
             start = tmap.to_output(s)
             placed.append((start, start + (vo.active_clip(c, voice).get("duration") or 0.0), c["id"], name))
     placed.sort()
+    spoken = 0.0           # output second at which the cues before this one are finished
     for k, (start, end, cid, name) in enumerate(placed):
         if k + 1 < len(placed) and end > placed[k + 1][0] + 0.01:
+            other, to = placed[k + 1], after_speech(spec, tmap, end)
             out.append(Warn("cue_overlap", "voice", cid,
-                            f"{name} is still speaking when {placed[k + 1][3]} starts ({end - placed[k + 1][0]:.1f} s)."))
+                            f"{name} is still speaking when {other[3]} starts ({end - other[0]:.1f} s).",
+                            f"Move {other[3]} after it" if to is not None else "", (other[2], to)))
         elif end > tmap.output_length + 0.05:
+            first = tmap.output_length - (end - start)
+            to = tmap.to_source(first) if first >= spoken else None
             out.append(Warn("cue_long", "voice", cid, f"{name} runs {end - tmap.output_length:.1f} s past the end of the "
-                                                      "video: that part is cut off."))
+                                                      "video: that part is cut off.",
+                            "Start it earlier" if to is not None else "", (cid, to)))
+        spoken = max(spoken, end)
     return out
 
 

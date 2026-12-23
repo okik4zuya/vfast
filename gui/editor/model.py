@@ -7,6 +7,7 @@ import os
 import uuid
 
 from core import editspec as es
+from core import vo_record as vr
 from core import voiceover as vo
 from core.edit_render import Source
 from core.sidecar import fingerprint, sidecar_path
@@ -52,6 +53,8 @@ class EditModel:
         self.tmap = TimeMap([], 30, 0.0)
         self.warnings: list[es.Warn] = []
         self.home = ""
+        self.rate = vo.DEFAULT_RATE           # words/s of the voice in use, learned from its recordings / clips
+        self.leftovers: list[tuple[str, str, str]] = []     # (cue id, take id, raw file) of interrupted recordings
 
     # ---- opening ----------------------------------------------------------------------------------------
     @property
@@ -78,6 +81,7 @@ class EditModel:
         if fp:
             self.session.apply_probe(self.session.generation, fp)
         self.history.reset(self._state())
+        self.leftovers = vr.leftovers(self.home)
         self._derive()
         self.on_select()
         self.on_change()
@@ -116,6 +120,9 @@ class EditModel:
     def _derive(self) -> None:
         self.tmap = es.time_map(self.spec, self.source.fps, self.total) if self.source else TimeMap([], 30, 0.0)
         self.warnings = es.warnings_of(self.spec, self.tmap, self.home, self.session.current) if self.source else []
+        self.warnings += [es.Warn("leftover", "voice", cid, f"A recording of {self.name('voice', cid)} was interrupted.",
+                                  "Recover", (tid, raw)) for cid, tid, raw in self.leftovers if self.row("voice", cid)]
+        self.rate = vo.get_rate(*vo.rate_key(self.spec["voice"]))
         if self.selected and self.row(*self.selected) is None:
             self.selected = None
             self.on_select()
@@ -255,9 +262,71 @@ class EditModel:
         self.set_span(track, row_id, s, e)
         return True
 
+    # ---- cues -----------------------------------------------------------------------------------------------------
+    def add_take(self, cue_id: str, take: dict) -> bool:
+        """The new take is the chosen one. False = the cue is gone or its list is full (the file stays)."""
+        cue = self.row("voice", cue_id)
+        if cue is None or not vo.can_add_take(cue):
+            return False
+        self._put("voice", vo.with_take(self.rows("voice"), cue_id, take))
+        return True
+
+    def choose_take(self, cue_id: str, take_id: str) -> None:
+        self._put("voice", vo.choosing_take(self.rows("voice"), cue_id, take_id))
+
+    def drop_take(self, cue_id: str, take_id: str) -> None:
+        """Out of the list; its file stays on disk, so undo brings it back."""
+        self._put("voice", vo.without_take(self.rows("voice"), cue_id, take_id)[0])
+
+    def cue_state(self, cue_id: str) -> str:
+        """none | ok | stale | missing (core.voiceover.clip_state)"""
+        cue = self.row("voice", cue_id)
+        return vo.clip_state(cue, self.spec["voice"], self.home) if cue else "none"
+
+    def cue_budget(self, cue_id: str) -> vo.Budget | None:
+        """How long it speaks and how long it may, both in the finished video."""
+        i = vo.cue_index(self.rows("voice"), cue_id)
+        if i is None or not self.tmap.pieces:
+            return None
+        length = self.tmap.output_length
+        return vo.cue_budget(es.voice_out(self.spec, self.tmap), i, self.home, length, self.rate)
+
+    def next_cue(self, cue_id: str) -> str | None:
+        """The cue that ends this one's time: the first that starts later in the finished video."""
+        def at(c):
+            s = vo.time_or_none(c.get("start", ""))
+            return None if s is None or s >= self.total else self.tmap.to_output(s)
+        cue = self.row("voice", cue_id)
+        start = at(cue) if cue else None
+        later = [(t, c["id"]) for c in self.rows("voice") if start is not None and (t := at(c)) is not None and t > start]
+        return min(later)[1] if later else None
+
+    def silent_cues(self) -> list[str]:
+        """Names of the cues that will not be heard because nothing was recorded / generated yet."""
+        return [self.name("voice", c["id"]) for c in self.rows("voice") if self.cue_state(c["id"]) == "none"]
+
+    def _text_warning(self, cue_id: str) -> list[es.Warn]:
+        """An estimate, so it is only told on the cue's own page and never marks the block. Also for a voice that is longer than
+        the room while the next cue is still silent (core/editspec.py only compares voices that exist)."""
+        b = self.cue_budget(cue_id)
+        if b is None or b.status != "over" or any(w.kind in ("cue_overlap", "cue_long") and w.id == cue_id for w in self.warnings):
+            return []
+        other, to = self.next_cue(cue_id), None
+        if other:
+            start = self.tmap.to_output(vo.time_or_none(self.row("voice", cue_id)["start"]))
+            to = es.after_speech(self.spec, self.tmap, start + b.seconds)
+        if b.measured:
+            return [es.Warn("cue_text", "voice", cue_id, f"This voice is {b.seconds - b.slot:.1f} s longer than there is room for.",
+                            f"Move {self.name('voice', other)} later" if to is not None else "", (other, to))]
+        return [es.Warn("cue_text", "voice", cue_id,
+                        f"This text needs about {b.seconds - b.slot:.1f} s more than there is: "
+                        f"{b.over_words} word{'s' if b.over_words != 1 else ''} too many.",
+                        f"Move {self.name('voice', other)} later" if to is not None else "", (other, to))]
+
     # ---- warnings --------------------------------------------------------------------------------------------
     def warnings_for(self, track: str, row_id: str) -> list[es.Warn]:
-        return [w for w in self.warnings if (w.track, w.id) == (track, row_id)]
+        own = [w for w in self.warnings if (w.track, w.id) == (track, row_id)]
+        return own + (self._text_warning(row_id) if track == "voice" and self.row(track, row_id) else [])
 
     def fix_label(self, w: es.Warn) -> str:
         """Text of the button that solves it; "" = the user has to do it in the block itself."""
@@ -265,7 +334,7 @@ class EditModel:
             return w.fix
         if w.kind == "overlay_removed":
             return "Move after it" if self._after(w) is not None else "Delete it"
-        return "Delete it" if w.kind in ("fast_removed", "bad_time") else ""
+        return "Delete it" if w.kind in ("fast_removed", "bad_time", "cue_removed") else ""
 
     def _after(self, w: es.Warn) -> float | None:
         """Where an overlay that lies in a removed part would be seen again."""
@@ -276,12 +345,16 @@ class EditModel:
     def fix(self, w: es.Warn) -> None:
         if w.kind == "cue_removed" and w.value is not None:
             self.set_span("voice", w.id, w.value, None)
+        elif w.kind in ("cue_overlap", "cue_long", "cue_text") and w.value[1] is not None:
+            self.set_span("voice", *w.value, None)
+        elif w.kind == "audio_missing" and self.spec["voice"]["engine"] == "recorded":
+            self.drop_take(w.id, self.row("voice", w.id)["take"])
         elif w.kind in ("file_changed", "resolution_changed"):
             self.accept_source()
         elif w.kind == "overlay_removed" and (t := self._after(w)) is not None:
             s, e = self.span(w.track, w.id)
             self.set_span(w.track, w.id, t, t + e - s)
-        elif w.kind in ("overlay_removed", "fast_removed", "bad_time"):
+        elif w.kind in ("overlay_removed", "fast_removed", "bad_time", "cue_removed"):
             self.delete(w.track, w.id)
 
     def replace_image(self, row_id: str, path: str) -> None:

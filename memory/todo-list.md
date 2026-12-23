@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-23 13:12
+  updated: 2026-12-23 19:30
 ---
 
 # vfast — To-Do
@@ -147,13 +147,19 @@ metadata:
 - [x] Cut, Trim, Voiceover: transport buttons and hint texts removed (user's request) - see [[timeline-migration]]
 - [ ] ON HOLD (covered by vfast Editor): timeline migration phase 4, Overlay - see [[timeline-migration]], [[vfast-editor]]
 - [ ] ON HOLD (covered by vfast Editor): overlay inside the Cut render - see [[timeline-migration]], [[vfast-editor]]
-- [ ] vfast Editor: user click-test after the autonomous run of phases 1-5 (no commits during the run) - see [[vfast-editor]]
+- [ ] vfast Editor: user click-test after the last phase - see [[vfast-editor]]
 - [x] vfast Editor phase 1: check live overlays in the embedded mpv (swap while playing, images, long recording), then timemap, editspec, edit_render + tests - see [[vfast-editor]]
 - [x] vfast Editor phase 2: window, start screen, timeline, inspector, live overlays, undo, Render, 47 tests - see [[vfast-editor]]
-- [ ] vfast Editor phase 2: user click-test from source (`gui/editor_main.py`), then commit if OK - see [[vfast-editor]]
-- [ ] vfast Editor phase 3: Voice (text, Record, play a cue, ElevenLabs key in Settings, Generate) - see [[vfast-editor]]
-- [ ] vfast Editor phase 4: Draft, keyboard, small windows, error screens, long recording - see [[vfast-editor]]
-- [ ] vfast Editor phase 5: onedir build + zip, bin/ beside the exe - see [[vfast-editor]]
+- [ ] vfast Editor phases 2-3: user click-test from source (`gui/editor_main.py`) with the real microphone and key, then commit phase 3 if OK - see [[vfast-editor]]
+- [x] vfast Editor phase 3: Voice (text, Record, play a cue, ElevenLabs key in Settings, Generate) - see [[vfast-editor]]
+- [ ] Old Voiceover panel: ffmpeg keeps the microphone open when vfast crashes during a take; use `vo_record.tied_popen` - see [[vfast-editor]]
+- [x] vfast Editor phase 4: preview trial (go: mpv EDL + render per clip) - see [[vfast-editor-clips]]
+- [x] vfast Editor phase 5: clip engine (sequence, spec v2, conversion, render per clip) - see [[vfast-editor-clips]]
+- [ ] vfast Editor phase 5: user commits it (after phase 3), before phase 6 starts - see [[vfast-editor-clips]]
+- [ ] vfast Editor phase 6: clip timeline in the window, everything of phases 2-3 on it - see [[vfast-editor-clips]]
+- [ ] vfast Editor phase 7: arranging (reorder, copy, Copy to start, other files, waveform) - see [[vfast-editor-clips]]
+- [ ] vfast Editor phase 8: Draft, keyboard, small windows, error screens, long recording - see [[vfast-editor]]
+- [ ] vfast Editor phase 9: onedir build + zip, bin/ beside the exe - see [[vfast-editor]]
 - [x] gui/: embedded mpv mouse input — mpv's --wid window was WS_DISABLED; now enabled, click video = play/pause, OSC buttons/seekbar clickable, Tk keeps keyboard focus; real-click + 3 real-mpv tests - see [[cut-panel-mpv-embed]]
 - [x] Commit the embedded-mpv mouse fix (mpv_embed.py, mpv_ipc.py, tests/test_mpv_input.py) after the user tries it
 - [ ] gui/: user to try click-to-pause + OSC buttons in the real app (restart vfast first) on Cut/Trim/Overlay/Effects/Voiceover - see [[cut-panel-mpv-embed]]

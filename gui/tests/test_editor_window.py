@@ -18,8 +18,32 @@ from core.edit_render import RenderError, Result, Source  # noqa: E402
 from editor import recent  # noqa: E402
 
 
+class FakeRegistry:
+    """Instead of HKEY_CURRENT_USER: the real key is neither read nor changed."""
+
+    def __init__(self, key=None):
+        self.key, self.told = key, 0
+
+    def read(self):
+        return self.key
+
+    def write(self, value):
+        self.key = value
+
+    def delete(self):
+        self.key = None
+
+    def announce(self):
+        self.told += 1
+
+
+def no_network(*args):
+    raise AssertionError("a test reached for the network")
+
+
 class WindowBase(unittest.TestCase):
     TOTAL = 100.0
+    MICS = ["USB Mic", "Webcam"]
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -35,7 +59,12 @@ class WindowBase(unittest.TestCase):
             self.seeks.append(round(t, 2))
         embed = "widgets.mpv_embed.MpvEmbed."
         env = mock.patch.dict(os.environ, {"VFAST_SETTINGS": os.path.join(self.dir, "settings.json")})
-        for p in (env, mock.patch("editor.window.probe", self.probe),
+        self.registry = FakeRegistry()
+        for p in (env, mock.patch("editor.key_store.registry", self.registry),
+                  mock.patch("core.voiceover.urllib_transport", no_network),
+                  mock.patch("editor.recording.list_microphones", lambda: list(self.MICS)),
+                  mock.patch("editor.cue_player._popen", side_effect=OSError("not in this test")),
+                  mock.patch("editor.window.probe", self.probe),
                   mock.patch("editor.workspace.grab", lambda path, t, frame=0: Image.new("RGB", (640, 360), "gray")),
                   mock.patch(embed + "load", lambda s, path, **kw: self.loads.append((path, kw))),
                   mock.patch(embed + "is_running", lambda s: True),
@@ -48,6 +77,7 @@ class WindowBase(unittest.TestCase):
                   mock.patch(embed + "set_simulate", lambda s, on: self.sims.append(on))):
             p.start()
             self.addCleanup(p.stop)
+        os.environ.pop("ELEVENLABS_API_KEY", None)                         # patch.dict brings it back
         self.new_window()
         self.addCleanup(self.close)
 
@@ -202,7 +232,7 @@ class Editing(WindowBase):
         path, kw = self.loads[0]
         self.assertEqual((path, kw["options"]), (self.video, ("--pause",)))
         self.assertIn("Project", self.text())
-        self.assertNotIn("Voice", self.buttons(self.win))                 # nothing that does not work yet
+        self.assertIn("Voice", self.buttons(self.win))
         self.assertNotIn("Draft 480p", self.buttons(self.win))
 
     def test_mouse_on_the_timeline(self):
@@ -237,7 +267,7 @@ class Editing(WindowBase):
             self.ws.add_at("overlay", 33.0)
         ask.assert_called_once_with(33.0)
         self.ws.add_at("voice", 5.0)
-        self.assertEqual(self.m.rows("voice"), [])
+        self.assertEqual(self.m.selected, ("voice", "c1"))
 
     def test_wheel_shift_wheel_and_fit(self):
         v = self.ws.timeline
@@ -592,11 +622,11 @@ class SavingAndRendering(WindowBase):
 
     def test_menu(self):
         labels = [self.ws.menu.entrycget(i, "label") for i in range(self.ws.menu.index("end") + 1)]
-        self.assertEqual(labels, ["Open video…", "Open file location", "Keyboard shortcuts", "About"])
-        self.ws.menu.invoke(3)
+        self.assertEqual(labels, ["Open video…", "Open file location", "Settings", "Keyboard shortcuts", "About"])
+        self.ws.menu.invoke(4)
         self.pump()
         self.assertIn("vfast Editor 0.1.0", self.text())
-        self.ws.menu.invoke(2)
+        self.ws.menu.invoke(3)
         self.pump()
         self.assertIn("Ctrl + Z", self.text())
         with mock.patch("editor.window.filedialog.askopenfilename", return_value=self.other):

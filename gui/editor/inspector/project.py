@@ -3,6 +3,7 @@ import os
 
 from editor import theme
 from editor.inspector.base import Page, Warnings
+from editor.inspector.voice import SOURCES, VoiceSetup, source_name
 from editor.version import VERSION
 
 
@@ -12,7 +13,7 @@ class ProjectPage(Page):
 
     def build(self):
         self.length, self.picture = self.value("Length"), self.value("Video")
-        self.sound_row = None
+        self.setup = None
         self.hint = self.text("Go to a moment, then add a block with the buttons above the timeline.")
         self.warnings = Warnings(self, None)
 
@@ -22,12 +23,19 @@ class ProjectPage(Page):
         self.length.configure(text=before if m.tmap.unchanged else f"{before}  →  {after}")
         self.picture.configure(text=f"{src.width} × {src.height}, {float(src.fps):.4g} fps")
         cues, blocks = bool(m.rows("voice")), any(m.rows(t) for t in ("remove", "fast", "overlay", "voice"))
-        if cues and self.sound_row is None:
-            self.sound_row = theme.label(self, "Original sound under the voice", muted=True)
-            self.sound_row.pack(fill="x", pady=(10, 2))
+        if cues and self.setup is None:
+            self.heading("Voice comes from")
+            self.source = theme.choice(self, list(SOURCES), self._set_source)
+            self.source.pack(fill="x")
+            self.setup = VoiceSetup(self, self.ws)
+            self.setup.pack(fill="x", pady=(8, 0))
+            self.heading("Original sound under the voice")
             self.sound = theme.choice(self, ["Mute", "Keep"], lambda v: m.change(original=v.lower()))
-            self.sound.pack(anchor="w")
-        if cues:
+            self.sound.pack(fill="x")
+        if self.setup is not None:
+            self.source.set(source_name(m))
+            self.source.configure(state="disabled" if self.ws.rec.busy else "normal")
+            self.setup.sync()
             self.sound.set(m.spec["original"].capitalize())
         if blocks:
             self.hint.pack_forget()
@@ -35,10 +43,19 @@ class ProjectPage(Page):
             self.hint.pack(fill="x", pady=2)
         self.warnings.sync()
 
+    def _set_source(self, name: str):
+        if SOURCES[name] != self.model.spec["voice"]["engine"]:
+            self.model.set_voice(engine=SOURCES[name])
+
+    def commit(self):
+        if self.setup is not None:
+            self.setup.commit()
+        super().commit()
+
 
 KEYS = (("Space", "Play / pause"), ("← / →", "5 s back / on"), ("Shift + ← / →", "1 s back / on"), ("Home / End", "First / last moment"),
-        ("I / O", "Start / End of the block"), ("Delete", "Delete the block"), ("Esc", "Select nothing"),
-        ("Ctrl + Z / Y", "Undo / redo"), ("Ctrl + O", "Open video"), ("F1", "This list"))
+        ("I / O", "Start / End of the block"), ("Delete", "Delete the block"), ("R", "Record the cue / stop"), ("Esc", "Select nothing"),
+        ("Ctrl + Z / Y", "Undo / redo"), ("Ctrl + O", "Open video"), ("Ctrl + ,", "Settings"), ("F1", "This list"))
 MOUSE = (("Double-click", "Add a block in that track"), ("Wheel", "Zoom the timeline"), ("Shift + wheel", "Move the timeline"),
          ("Drag an edge", "Change Start or End"))
 

@@ -146,13 +146,17 @@ class Warnings(ctk.CTkFrame):
             WarningBox(self, text, "OK", self.page.ws.drop_notices).pack(fill="x", pady=3)
         for w in rows:
             show = "Show" if self.key is None and w.id else ""
-            WarningBox(self, w.message, m.fix_label(w), lambda w=w: m.fix(w), show,
-                       lambda w=w: self.page.ws.show_block(w.track, w.id)).pack(fill="x", pady=3)
+            second, do = ("Discard", self.page.ws.discard) if w.kind == "leftover" and not show else (show, self._show)
+            WarningBox(self, w.message, m.fix_label(w), lambda w=w: self.page.ws.fix(w), second, lambda w=w, do=do: do(w)).pack(
+                fill="x", pady=3)
         self.configure(height=1)
         if state != ((), ()):
             self.pack(fill="x", pady=(0, 6), after=self.page.title.master)
         else:
             self.pack_forget()
+
+    def _show(self, w):
+        self.page.ws.show_block(w.track, w.id)
 
 
 class BlockPage(Page):

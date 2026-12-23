@@ -5,21 +5,23 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-23 13:12
+  updated: 2026-12-23 20:08
 ---
 
 # vfast — Status
 
 ## Current state
 
-**2026-12-23 13:12. HEAD 9def89e, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.**
-- **vfast Editor 0.1.0: phases 1-2 done, phase 2 uncommitted** (engine + window, measured through the real window); next is phase 3 (Voice) in a new session - [[vfast-editor]].
+**2026-12-23 20:08. HEAD b0cc5c3, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.**
+- **vfast Editor 0.1.0: phases 1-3 done, phase 3 (Voice) uncommitted; phase 4 (preview trial) done; phase 5 (clip engine) built and tested, uncommitted**: `sequence.py`, `clipspec.py`, `clipedit.py`, `clip_render.py` in `gui/core`, not used by the window yet. 133 mixed clips: every frame right; other order 0 encodes, one changed clip 1. Next: phase 6 (clip timeline in the window) in a new session, handoff written - [[vfast-editor-clips]].
+- Phase 3 waits for a click-test with the real microphone and ElevenLabs key; phases 3 and 5 should be committed before phase 6.
 - Trim / Cut on the new timeline, not click-tested by the user - [[timeline-migration]].
 - Waiting for the user: TTS route [[voiceover-engines]], speed-up phase 3 [[cut-speed-ranges]], listening [[denoise-voice-presets]].
 - Open click-tests and rebuilds - [[todo-list]].
 
 ## Archive
 
+- 2026-12-23 13:12: vfast Editor phase 2 (window) done, later committed as b0cc5c3 - [[vfast-editor]].
 - 2026-12-23 08:21: session end - phase 3 (Cut), then player keys, resize cursor and playhead flag; click-tests open - [[timeline-migration]].
 - 2026-12-23 06:09: Cut moved onto the shared timeline, old widget deleted, Trim playhead and slow-drag bugs fixed - [[timeline-migration]].
 - 2026-12-23 05:37: session end - Voiceover timeline made shared (tracks, TimelinePlayer) and Trim moved onto it; render merge pending - [[timeline-migration]].

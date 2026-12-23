@@ -1,17 +1,18 @@
 ---
 name: vfast-editor
-description: vfast Editor (phases 1-2 built: engine and window; phases 3-5 to do), a separate one-window app in this repo that edits one video on one timeline (Remove, Speed-up, Overlay, Voice) - decisions, layout, data model, time mapping, two-step render, live preview, autosave, 0.1.0 scope, phases, packaging as a zip
+description: vfast Editor (phases 1-3 built: engine, window, voice; from phase 4 on see vfast-editor-clips), a separate one-window app in this repo that edits one video on one timeline (Remove, Speed-up, Overlay, Voice) - decisions, layout, data model, time mapping, two-step render, live preview, autosave, 0.1.0 scope, phases, packaging as a zip
 metadata:
   type: project
   tier: T1
   created: 2026-12-23 11:56
-  updated: 2026-12-23 13:12
+  updated: 2026-12-23 14:50
 ---
 
 # vfast Editor - plan
 
-Status: **phase 1 (engine, commit 19d3596) and phase 2 (window, uncommitted) built; phases 3-5 not built.** Each phase is its own chat session.
-Read "Phase 2 as built", "Handoff to phase 3" and "Rules of the run" first.
+Status: **phase 1 (engine, commit 19d3596), phase 2 (window, commit b0cc5c3) and phase 3 (voice, uncommitted) built; phases 4-5 not built.** Each phase is its own chat session.
+**The timeline is going to change to clips: phases 4-9 are in [[vfast-editor-clips]], which wins where the two differ.** Phases 4 and 5 below are now its phases 8 and 9.
+Read "Phase 3 as built" and "Rules of the run" first, then [[vfast-editor-clips]].
 Run from source: `venv-gui\Scripts\python.exe gui\editor_main.py [video]`.
 
 ## Phase 1 as built
@@ -50,7 +51,6 @@ Changed in shared code, additive: `MpvEmbed.load(options=())`, `MpvEmbed.set_vid
 Phase 1 fix: `editspec.block_name` numbers each overlay kind for itself ("Blur 1", not "Blur 2").
 
 Differences from the plan:
-- No `Voice` under Add yet, no Settings in the `...` menu, no sound / microphone rows on the Project page: nothing is shown that does not work.
 - Project page also lists all problems with "Show"; speed can be typed (1.25-8) besides 2x / 3x / 4x / 6x.
 - Editing goes on during a render; the render uses a copy of the edit taken at Start.
 - Render never offers Start in a read-only folder.
@@ -67,15 +67,50 @@ Known gaps:
 Traps: in CTk subclasses never name a method `_draw` or an attribute `size`; `tk_popup` blocks on Windows, so tests call `overlay_menu.invoke(n)`;
 `get_time_pos_async` needs a real mainloop (the e2e test runs as a generator under `after`); a CTk frame gets its clicks on `_canvas`.
 
-## Handoff to phase 3 (Voice)
-- The Voice track shows and moves cues; `CuePage` in `inspector/blocks.py` shows only start / warning / delete: replace it. `model.add("voice", t)` works;
-  `Workspace.add_at("voice", ..)` (double-click on the track) does nothing on purpose, and `Voice` is missing under Add in `layout.py`: switch both on.
-- Engine is ready: `editspec.cue_block`, `voice_home(video)`, voice step in `edit_render` (tested in phase 1). Reuse `vo_record.TakeRecorder` and the
-  ElevenLabs client; tests: `RecBase` in test_voiceover_rec_panel.py (microphone replaced by lavfi).
-- Settings goes into the `...` menu (Ctrl+,) and opens as a page in the right panel, like Shortcuts and About (`show_page`).
-- Removing a take only drops it from the list (file stays, undo works). Add sound (Mute / Keep, E9), voice source and microphone to the Project page.
+## Phase 3 as built
+New in `gui/editor/` (Tk only in `inspector/`):
+- `recording.py`: `Mics` (asked once, in a thread; setting `editor_mic`, first proposal = the Voiceover panel's), `Recording` (idle, count, rec, finish; recover, discard, settle).
+- `cue_player.py` `CuePlayer`: the voice in a second mpv without a window, the picture in the embedded one with Result view on. Also the silent picture during a take.
+- `eleven.py` `Eleven` (save / check / remove key, voices, generate), `key_store.py` (HKCU Environment + `os.environ` + WM_SETTINGCHANGE; tests replace `registry`).
+- `inspector/voice.py` (`CuePage`, `KeyForm`, `MicRow`, `VoiceRow`), `inspector/settings.py` (Ctrl+,). `model.py`: takes, `cue_state`, `cue_budget`, fixes; `workspace.py` joins it all.
+Changed in core, additive: `editspec.after_speech` and fix texts on the voice warnings; `vo_record.NoSpeech`, `vo_record.tied_popen`.
+How it behaves (small choices made during the run):
+- One voice source per video (Project page); recordings and generated clips are both kept when it is switched. The voice rows on Project appear with the first cue.
+- R or the button records; the countdown (3 x 0.6 s) is recorded as room tone. Cancel during it leaves nothing; a Stop button in the header lets the user look at other pages.
+- Leaving the video while recording finishes the take. Nobody heard, or Discard: the raw file stays as `*.rec.mka.dropped`. Removing a take keeps its file, undo works.
+- The key is saved only after the free check; a wrong key never replaces a working one. Over 500 characters Generate asks first. It is off when the clip is up to date.
+- The length of a text is an estimate, told only on the cue's page. No Clean / Gain controls. Words per second are shared with vfast (`voiceover_rates`).
 
-## Rules of the run (from the user, still valid for phases 3-5)
+Bugs found and fixed on the way:
+- `vo_record.analyze_take` failed for a folder with an apostrophe ("it's a..."): also fixes the old Voiceover panel.
+- The window could hang for good: Python's cycle collector deleted Tk fonts in a worker thread while the Tk thread waited for that thread to start. The editor
+  now collects only in the Tk thread (`EditorWindow._tidy`). The old vfast window has the same risk, not changed.
+- ffmpeg went on listening to the microphone after a crash of the program: `tied_popen` ties it to the editor. **The old Voiceover panel still has this.**
+- The picture ran 0.5 s ahead of the voice after a speed-up (mpv prepares 0.2 s of sound at the old speed): the original track is off (`aid=no`) while a cue plays.
+  With Keep it stays on, so there the offset remains when a cue crosses the border of a speed-up. The render is not affected.
+- A destroyed `CTkTextbox` leaves a timer that can call another function: use `theme.Textbox`.
+
+Tests: `test_editor_voice` 21, `test_editor_voice_window` 14, `test_editor_voice_e2e` 1 are new; with the 525 older ones 561 OK on 2026-12-23, about 10 min in parallel groups on a busy PC. `test_editor_window` test_saved_reopened_and_position failed once under load ("Saving" had already become "Saved"), OK alone.
+Measured by `test_editor_voice_e2e` (real window, mpv, ffmpeg; 40 s video, Remove 10-14, 3x 20-29): cue starts computed / measured 12.064 / 12.064 s and 18.383 / 18.383 s,
+generated (fake MP3) 25 ms later, the start-up silence of MP3 (allowed 35 ms); original sound absent under the cues, present outside; picture and voice at most 0.12 s apart while a cue plays;
+after changing the narration the picture file is reused (same file, same time stamp).
+Screens looked at: all states of the cue page, Project, Settings, Render, 760x520.
+
+Known gaps:
+- Not tested: a real microphone, the real key and API, a real mouse, listening. Two editor windows on one video still overwrite each other.
+- After a finished render, Render first shows "Done" of the old one, also after an edit; "Render again" leads to Start.
+- At 760x520 the cue page has to be scrolled to reach Record.
+Traps: `mpv`: never seek right after setting `aid` (lands up to 6 s off), seek first. RTK breaks `grep` patterns with `\(` in Bash: use the Grep tool.
+
+## Handoff to Finish (was phase 4, now phase 8)
+- Draft 480p: `Render(..., quality="draft")` exists and has its own cache; missing are the button on `inspector/render.py`, `RenderJob.start(quality)` and an own
+  output name (it must not replace `<base>_edit.mp4`). It is the way to hear all cues with the cuts.
+- Render page after an edit: see the known gap above (`test_render_pages` expects "Done" to be shown when a render ends while editing; keep that).
+- Keyboard pass with R, Ctrl+, and typing in the text box; 760x520 and 1366x768; error screens (missing bin/, unplugged microphone, full disk).
+- Long real recording (E15, a copy): time of both steps, `aac` at about 16x or `aac_mf`, the still, memory while recording.
+- Tests that open the window need the fakes of `test_editor_window.WindowBase` or `test_editor_e2e.WholeJob.setUp` (registry, network, microphones).
+
+## Rules of the run (from the user, still valid for phases 4-9)
 - No commit, branch or push. The current vfast looks and behaves as before. Changes in `gui/core` and `gui/widgets` are additive only.
 - Do not stop to ask; take the simplest option that fits the plan and note why. Stuck: note what was tried, go on, report. A denied action is not worked around.
 - Before each phase copy `gui/` and `memory/` to the scratchpad. After each phase: new and all old tests pass, then update this file, todo-list, status.
@@ -290,6 +325,8 @@ vfast-editor/  vfast-editor.exe, _internal/, bin/ (ffmpeg, ffprobe, mpv, models)
 - Voice source: the TTS route is still undecided ([[voiceover-engines]]). The editor can start with Recorded only.
 
 ## Change log
+- 2026-12-23 14:47: Points to [[vfast-editor-clips]] for everything after phase 3.
+- 2026-12-23 14:21: Phase 3 built and tested (cues, recording, playing, ElevenLabs, Settings); handoff to phase 4.
 - 2026-12-23 13:12: Phase 2 built and tested (window, timeline, inspector, live overlays, moving, undo, autosave, render); handoff to phase 3.
 - 2026-12-23 12:58: Phase 2 started; style section added; layout built with sample data (no player, saving or render wired yet), user asked to check the layout first.
 - 2026-12-23 12:44: Phase 1 closed: test results, commit 19d3596.

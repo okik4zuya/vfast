@@ -11,8 +11,12 @@ from core.live_overlay import LiveOverlay
 from core.overlay_assets import effect_size, image_size
 from core.play import play
 from core.timeline_player import TimelinePlayer
-from editor import recent
+from core.voiceover import clip_path, time_or_none
+from editor import recent, theme
+from editor.cue_player import CuePlayer
+from editor.eleven import Eleven
 from editor.layout import Layout
+from editor.recording import Mics, Recording
 from editor.render_job import RenderJob
 from editor.still import Still, active, grab
 
@@ -28,13 +32,18 @@ class Workspace(Layout):
         self.t = 0.0                          # where the playhead is
         self.result_view = False
         self._still_wish = 0                  # number of the newest wish for a still frame
-        self._push_job = self._load_job = None
+        self._push_job = self._load_job = self._voice_job = None
         self._graph = self._ranges = None     # what the player has
         super().__init__(parent, model, RenderJob(post, self._render_changed))
         self.live = LiveOverlay()
         self.embed = self.stage.embed
         self.player = TimelinePlayer(self.embed, self.after, self.after_cancel, self._player_at,
                                      log=lambda text: None, tag="Editor")
+        self.mics = Mics(post, self._voice_changed)
+        self.eleven = Eleven(model, post, self._voice_changed, self._ask_generate)
+        self.cue_player = CuePlayer(self.embed, post, self._cue_player_changed)
+        self.rec = Recording(model, post, self.after, self.after_cancel, self.cue_player, self._voice_changed)
+        self._sim = False                     # what the player was told last
         src = model.source
         self.stage.set_video_size(src.width, src.height)
         self.timeline.set_fps(float(src.fps))
@@ -68,6 +77,8 @@ class Workspace(Layout):
 
     def seek(self, t: float, final: bool = True):
         self.end_move()
+        if self.cue_player.cue:
+            self.cue_player.stop(back=False)
         self.t = t
         self.player.seek(t, final)
 
@@ -98,13 +109,21 @@ class Workspace(Layout):
         payload = ranges_payload(es.plan_of(m.spec, m.total), m.total, es.factor_of(m.spec), m.spec["fast_audio"])
         if payload != self._ranges:
             self._ranges = payload
-            self.embed.set_ranges(payload, sim=self.result_view)
+            self.embed.set_ranges(payload, sim=self._sim)
 
     def toggle_result(self):
         self.end_move()
         self.result_view = not self.result_view
         self.show_result_button(self.result_view)
-        self.embed.set_simulate(self.result_view)
+        self._cue_player_changed()
+
+    def _cue_player_changed(self):
+        """A cue is always heard with the picture as it will be: cuts skipped, speed-ups fast."""
+        sim = self.result_view or self.cue_player.active
+        if sim != self._sim:
+            self._sim = sim
+            self.embed.set_simulate(sim)
+        self._voice_changed()
 
     # ---- the model changed -------------------------------------------------------------------------------------
     def _changed(self):
@@ -125,7 +144,7 @@ class Workspace(Layout):
     def add_at(self, track: str, t: float):
         if track == "overlay":
             self.popup_overlay(t)
-        elif track in ("remove", "fast"):
+        else:
             self._added(self.model.add(track, t))
 
     def add_overlay(self, kind: str):
@@ -163,7 +182,9 @@ class Workspace(Layout):
         self.with_playhead(do)
 
     def delete_selected(self):
-        if self.model.selected:
+        if self.model.selected == ("voice", self.rec.cue) and self.rec.busy:
+            self.toast("Stop the recording first.")
+        elif self.model.selected:
             self.model.delete(*self.model.selected)
 
     def undo(self):
@@ -177,6 +198,91 @@ class Workspace(Layout):
     def drop_notices(self):
         self.model.notices = []
         self.page.sync()
+
+    # ---- voice --------------------------------------------------------------------------------------------------------
+    def _voice_changed(self):
+        """Later, once: it may be called while a page is being built or from one of its buttons."""
+        if self._voice_job is None:
+            self._voice_job = self.after_idle(self._show_voice)
+
+    def _show_voice(self):
+        self._voice_job = None
+        if self.page is not None:                  # else one is being built, and shows the newest state by itself
+            self.page.sync()
+        self.show_recording()
+
+    def show_recording(self):
+        """In the header, because the user may look at another page meanwhile."""
+        if self.rec.busy:
+            text = {"count": f"● {self.rec.count}", "rec": f"■ Stop  {self.rec.seconds:.0f} s", "finish": "Finishing…"}[self.rec.state]
+            self.rec_button.configure(text=text, state="normal" if self.rec.active else "disabled", text_color=theme.REC)
+            if not self.rec_button.winfo_manager():
+                self.rec_button.pack(side="left", padx=8)
+        elif self.rec_button.winfo_manager():
+            self.rec_button.pack_forget()
+
+    def stop_recording(self):
+        self.rec.stop()
+
+    @property
+    def cue_id(self) -> str:
+        return self.model.selected[1] if self.model.selected and self.model.selected[0] == "voice" else ""
+
+    def _cue_start(self, cue_id: str) -> float | None:
+        """Where its picture starts: at the cut when the cue lies in a removed part."""
+        t = time_or_none(self.model.row("voice", cue_id)["start"])
+        return self.model.tmap.next_kept(t) if t is not None and t < self.model.total else None
+
+    def record(self):
+        cid = self.cue_id
+        if not cid or self.rec.busy:
+            return
+        self.end_move()
+        self.cue_player.stop()
+        self.page.commit()
+        start = self._cue_start(cid)
+        why = self.rec.start(cid, self.mics.ready, self.t if start is None else start)
+        if why:
+            self.toast(why)
+
+    def record_key(self):
+        if self.rec.busy:
+            self.rec.stop()
+        elif self.cue_id and self.model.spec["voice"]["engine"] == "recorded":
+            self.record()
+
+    def toggle_cue(self):
+        """The selected cue, heard with its picture."""
+        cid, m = self.cue_id, self.model
+        if self.cue_player.cue:
+            self.cue_player.stop()
+        elif cid and not self.rec.busy:
+            self.end_move()
+            start, path = self._cue_start(cid), clip_path(m.row("voice", cid), m.spec["voice"], m.home)
+            if start is None:
+                self.toast("Nothing of the video is left where this cue starts.")
+            elif path and os.path.isfile(path):
+                self.cue_player.play(cid, path, start, m.spec["original"] != "keep")
+
+    def generate(self, cue_id: str = ""):
+        self.page.commit()
+        self.eleven.generate(cue_id or self.cue_id)
+
+    def _ask_generate(self, text: str) -> bool:
+        return messagebox.askyesno("Generate", text, parent=self.winfo_toplevel())
+
+    def fix(self, w):
+        """The button of a warning. What takes time or credits is done here, the rest by the model."""
+        if w.kind == "leftover":
+            self.rec.recover(w.id)
+        elif w.fix == "Generate again":
+            self.show_block(w.track, w.id)               # its progress and its problems are shown there
+            self.generate(w.id)
+        else:
+            self.model.fix(w)
+
+    def discard(self, w):
+        self.rec.discard(w.id)
 
     # ---- moving an overlay -----------------------------------------------------------------------------------------
     def toggle_move(self):
@@ -255,10 +361,15 @@ class Workspace(Layout):
     # ---- keys (window.py calls these) ----------------------------------------------------------------------------------
     def play_pause(self):
         self.end_move()
+        if self.cue_player.cue:
+            self.cue_player.stop()
+            return
         self.embed.toggle_pause()
 
     def step(self, seconds: float):
         self.end_move()
+        if self.cue_player.cue:
+            self.cue_player.stop(back=False)
         self.embed.seek_relative(seconds)
 
     def go_start(self):
@@ -276,6 +387,9 @@ class Workspace(Layout):
 
     # ---- render -----------------------------------------------------------------------------------------------------------
     def start_render(self):
+        if self.rec.busy:
+            self.toast("Stop the recording first.")
+            return
         self.page.commit()
         self.model.save_now()
         self.job.start(self.model.video, self.model.spec)
@@ -306,6 +420,10 @@ class Workspace(Layout):
         """Everything saved and no render left behind; False = the user wants to stay."""
         top = self.winfo_toplevel()
         self.page.commit()
+        if self.rec.active and not messagebox.askyesno("Recording", "A cue is being recorded. Stop and keep what was said so far?",
+                                                       parent=top):
+            return False
+        self.rec.settle()
         if self.job.running:
             if not messagebox.askyesno("Rendering", "The video is still being rendered. Stop it?", parent=top):
                 return False
@@ -318,10 +436,12 @@ class Workspace(Layout):
     def leave(self):
         """After can_leave()."""
         self._still_wish += 1
-        for job in (self._push_job, self._load_job, self._toast_job):
+        for job in (self._push_job, self._load_job, self._toast_job, self._voice_job):
             if job is not None:
                 self.after_cancel(job)
         self.job.on_change = lambda: None
+        self.eleven.closed = True
+        self.cue_player.close()
         self.player.stop()
         recent.remember(self.model.video, self.t)
         self.model.on_change = self.model.on_select = self.model.on_saved = lambda: None

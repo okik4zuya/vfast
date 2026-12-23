@@ -37,7 +37,7 @@ class OverlayPage(BlockPage):
 
     # ---- text ------------------------------------------------------------------------------------------------
     def _text(self):
-        self.box = ctk.CTkTextbox(self, height=74, corner_radius=6, fg_color=theme.VIDEO_BG, border_color=theme.RAISED,
+        self.box = theme.Textbox(self, height=74, corner_radius=6, fg_color=theme.VIDEO_BG, border_color=theme.RAISED,
                                   border_width=1, text_color=theme.TEXT, font=theme.font(12), wrap="word")
         self.box.pack(fill="x", pady=(8, 4))
         self.box.bind("<KeyRelease>", lambda e: self._typed())

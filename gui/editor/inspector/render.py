@@ -24,7 +24,8 @@ class RenderPage(Page):
 
     def sync(self):
         m, job = self.model, self.ws.job
-        left_out = tuple(w.message for w in m.warnings if w.kind in ("incomplete", "overlay_removed", "bad_time", "audio_missing"))
+        left_out = tuple(w.message for w in m.warnings if w.kind in ("incomplete", "overlay_removed", "bad_time", "audio_missing", "audio_stale"))
+        left_out += tuple(f"{name} has no voice yet." for name in m.silent_cues())
         state = (job.state, job.stopping, m.writable, bool(m.tmap.pieces), m.tmap.output_length, left_out)
         if job.running and self._shown and self._shown[:2] == state[:2]:
             self._progress()
@@ -116,7 +117,7 @@ class RenderPage(Page):
                 text = f.read()[-20000:]
         except OSError:
             text = "There is no log file."
-        box = ctk.CTkTextbox(self.body, height=220, corner_radius=6, fg_color=theme.VIDEO_BG, text_color=theme.MUTED,
+        box = theme.Textbox(self.body, height=220, corner_radius=6, fg_color=theme.VIDEO_BG, text_color=theme.MUTED,
                              font=ctk.CTkFont(family="Consolas", size=10), wrap="char")
         box.pack(fill="x", pady=(10, 0))
         box.insert("1.0", text)
