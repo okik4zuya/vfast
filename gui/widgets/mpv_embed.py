@@ -220,7 +220,7 @@ class MpvEmbed(ctk.CTkFrame):
             # normal child-window clipping.
             "--d3d11-flip=no",
         ]
-        script = mpv_script_path()
+        script = self.script_path()
         if os.path.isfile(script):
             cmd.append(f"--script={script}")
         else:
@@ -240,6 +240,10 @@ class MpvEmbed(ctk.CTkFrame):
         )  # let OSError propagate to caller
         threading.Thread(target=self._listen, args=(self.pipe_name,), daemon=True).start()
         self.after(150, self._keep_mouse_enabled, self.proc)  # polls until mpv has created its window
+
+    def script_path(self) -> str:
+        """The Lua script the player runs; vfast Editor has another one."""
+        return mpv_script_path()
 
     def is_running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None

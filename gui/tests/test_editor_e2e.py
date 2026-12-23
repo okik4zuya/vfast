@@ -1,5 +1,5 @@
-"""vfast Editor from the outside: the REAL window, the REAL embedded mpv and REAL ffmpeg. Open a video, add Remove, Speed-up,
-Text, Blur and Image, close, open again, render, and measure the file. VFAST_SHOTS=<folder> also saves a picture of every screen."""
+"""vfast Editor from the outside: the REAL window, the REAL embedded mpv and REAL ffmpeg. Open a video, split, delete, trim,
+3x, Text, Blur and Image, close, open again, render, and measure the file; and open an edit of version 1. VFAST_SHOTS=<folder> also saves a picture of every screen."""
 import json
 import os
 import subprocess
@@ -14,8 +14,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from PIL import Image, ImageGrab, ImageStat  # noqa: E402
 
-from core import editspec as es, voiceover as vo  # noqa: E402
-from core.edit_render import probe  # noqa: E402
+from core import clipspec as cs, voiceover as vo  # noqa: E402
+from core.clip_render import probe_media  # noqa: E402
 from core.mpv_ipc import query_property, send_command  # noqa: E402
 from core.overlay_assets import effect_size  # noqa: E402
 from core.paths import ffmpeg_path, mpv_path  # noqa: E402
@@ -108,7 +108,24 @@ class WholeJob(unittest.TestCase):
         return query_property(self.win.ws.embed.pipe_name, prop, timeout=1.5)
 
     def player_at(self, t):
-        yield from self.until(lambda: abs((self.ask("time-pos") or -9) - t) < 0.06)
+        """t: final seconds."""
+        ws = self.win.ws
+        yield from self.until(lambda: not ws.embed.loading and abs((self.ask("time-pos") or -9) - ws.model.seq.player_seek(t)) < 0.06)
+
+    def sees(self, *frames):
+        """The number the picture in the player carries, now or in a moment."""
+        def number():
+            im = self.frame().crop((0, 10, 640, 30)).resize((16, 1), Image.BOX)
+            return sum((im.getpixel((b, 0)) > 125) << b for b in range(16))
+        yield from self.until(lambda: number() in frames, 4)
+
+    def drag(self, x1, x2, y):
+        c = self.win.ws.timeline.canvas
+        c.event_generate("<ButtonPress-1>", x=x1, y=y)
+        for x in ((x1 + x2) // 2, x2):
+            c.event_generate("<B1-Motion>", x=x, y=y, state=0x100)
+            self.win.update()
+        c.event_generate("<ButtonRelease-1>", x=x2, y=y)
 
     def x(self, t):
         return round(self.win.ws.timeline.vp.x_of(t))
@@ -151,42 +168,58 @@ class WholeJob(unittest.TestCase):
         win.open_video(self.video)
         yield from self.until(lambda: win.ws is not None)
         ws, m = win.ws, win.ws.model
-        yield from self.until(lambda: ws.embed.is_running() and self.ask("time-pos") is not None)
+        yield from self.until(lambda: ws.embed.is_running() and self.ask("time-pos") is not None and not ws.embed.loading)
         self.assertTrue(self.ask("pause"))
         yield 0.5
         self.shot("project_empty")
 
-        self.click(10)                                                    # the ruler
+        for t in (10, 14):                                                # the ruler, then S; S; Delete
+            self.click(t)
+            yield from self.player_at(t)
+            ws.t = t                                                      # a pixel is more than a frame
+            self.key("<KeyPress-s>")
+            yield 0.1
+        self.assertEqual(m.selected, ("clips", "v2"))
+        self.shot("split")
+        self.key("<KeyPress-Delete>")
         yield from self.player_at(10)
-        ws.add_here("remove")
-        self.click(14)
-        yield from self.player_at(14)
-        self.key("<KeyPress-o>")
-        yield 0.1
-        self.assertEqual([(r["start"], r["end"]) for r in m.spec["remove"]], [("00:00:10.000", "00:00:14.000")])
-        self.shot("remove")
+        yield from self.sees(420)                                         # frame 420 = second 14
+        self.assertAlmostEqual(m.total, 36, delta=0.01)
+        self.shot("deleted")
 
-        c = ws.timeline.canvas                                            # double-click on the Speed-up track
-        for _ in range(2):
-            c.event_generate("<ButtonPress-1>", x=self.x(20), y=self.track_y(1))
-            c.event_generate("<ButtonRelease-1>", x=self.x(20), y=self.track_y(1))
-        yield 0.7
-        self.assertEqual(len(m.spec["fast"]), 1)
-        fast = m.selected
-        m.set_span(*fast, 20, 25)
-        yield 0.1
-        y, x1, x2 = self.track_y(1), self.x(25), self.x(29)               # drag its right edge
-        c.event_generate("<ButtonPress-1>", x=x1, y=y)
-        for x in ((x1 + x2) // 2, x2):
-            c.event_generate("<B1-Motion>", x=x, y=y, state=0x100)
-        c.event_generate("<ButtonRelease-1>", x=x2, y=y)
-        yield 0.1
-        self.assertAlmostEqual(m.span(*fast)[1], 29, delta=0.1)
-        m.set_span(*fast, 20, 29)
+        for t in (16, 25):
+            self.click(t)
+            yield from self.player_at(t)
+            ws.t = t
+            self.key("<KeyPress-s>")
+            yield 0.1
+        ws.page.speed._command("3x")
+        yield 0.2
+        self.assertAlmostEqual(m.total, 30, delta=0.01)
         self.shot("speedup")
+        ws.seek(18)                                                       # 2 s into the 3x clip = second 26
+        yield from self.player_at(18)
+        yield from self.sees(780)
 
-        self.click(16)
-        yield from self.player_at(16)
+        y = self.track_y(0)                                               # trim the end with the mouse, and take it back
+        self.drag(self.x(30) - 2, self.x(27), y)
+        yield 0.2
+        self.assertAlmostEqual(m.total, 27, delta=0.1)
+        yield from self.sees(round(m.rows("clips")[-1]["out"] * FPS) - 1)      # its last picture is shown
+        self.shot("trimmed")
+        self.drag(self.x(m.total) - 2, self.x(m.total) + 40, y)
+        yield 0.2
+        self.assertGreater(m.total, 27.3)
+        self.key("<Control-z>")
+        yield 0.1
+        self.key("<Control-z>")
+        yield 0.2
+        self.assertAlmostEqual(m.total, 30, delta=0.01)
+        m.trim(m.rows("clips")[-1]["id"], "out", 39)                      # stays: one second off the end
+        yield 0.2
+
+        self.click(12)
+        yield from self.player_at(12)
         ws._add_time = None
         ws.overlay_menu.invoke(0)                                         # Text
         ws.page.box.delete("1.0", "end")
@@ -194,7 +227,7 @@ class WholeJob(unittest.TestCase):
         ws.page.box.event_generate("<KeyRelease>")
         ws.page._typed()
         text = m.selected[1]
-        m.set_span("overlay", text, 16, 19)
+        m.set_span("overlay", text, 12, 15)
         m.place(text, x=40, y=250)
         yield 0.6
         fx = m.current
@@ -202,17 +235,19 @@ class WholeJob(unittest.TestCase):
         self.assertLess(self.frame().getpixel((fx["x"] + 3, fx["y"] + h // 2)), 90)          # its dark ground is live in mpv
         self.shot("text")
 
-        self.click(24)
-        yield from self.player_at(24)
+        self.click(18)
+        yield from self.player_at(18)
         ws._add_time = None
-        ws.overlay_menu.invoke(1)                                         # Blur
+        ws.overlay_menu.invoke(1)                                         # Blur: from inside the 3x clip into the next
         blur = m.selected[1]
-        m.set_span("overlay", blur, 24, 33)
+        m.set_span("overlay", blur, 16 + 4 / 3, 23)
         m.place(blur, w=140, h=80)
         ws.toggle_move()
         yield from self.until(lambda: ws.moving)
         yield 0.2
         self.assertTrue(ws.stage.canvas.winfo_ismapped() and not ws.embed.winfo_ismapped())
+        im = ws.stage.still.frame.convert("L").crop((0, 10, 640, 30)).resize((16, 1), Image.BOX)       # the frame under the playhead
+        self.assertAlmostEqual(sum((im.getpixel((b, 0)) > 125) << b for b in range(16)), (20 + (ws.t - 16) * 3) * FPS, delta=1.1)
         st = ws.stage                                                     # drag its body to the stripes
         x1, y1, x2, y2 = st._on_canvas(st._current_box())
         gx, gy = round((x1 + x2) / 2), round((y1 + y2) / 2)
@@ -251,23 +286,34 @@ class WholeJob(unittest.TestCase):
         yield 0.1
         self.assertEqual((m.row("overlay", image)["x"], m.row("overlay", image)["y"]), (300, 100))
 
-        ws.toggle_result()                                                # playing skips the removed part
-        self.click(9)
+        ws.seek(9)                                                        # playing: over the cut, and through the 3x clip
         yield from self.player_at(9)
         yield 0.3                                                         # a jump is "seek", then "pause": let both arrive
         self.key("<space>")
-        yield 0.4
-        self.shot("result_view")
-        seen = []
-        end = time.time() + 5
-        while time.time() < end and (not seen or seen[-1] < 14.6):
-            seen.append(self.ask("time-pos") or 0)
-            yield 0.03
-        self.assertGreater(seen[-1], 14.5)
-        self.assertLessEqual(sum(10.15 < t < 13.9 for t in seen), 1, seen)
+        yield 1.4
+        self.assertFalse(self.ask("mute"))
+        self.assertGreater(ws.t, 10)
+        self.assertLess(ws.t, 11.5)
         self.assertTrue(ws.timeline.playing)
         self.key("<space>")
-        ws.toggle_result()
+        yield 0.3
+        ws.seek(15.5)
+        yield from self.player_at(15.5)
+        yield 0.3
+        self.key("<space>")
+        end, fast, begin = time.time() + 9, [], None
+        while time.time() < end and ws.t < 19.6:
+            if 16.3 < ws.t < 18.7:
+                begin = begin or (time.time(), ws.t)
+                fast.append((self.ask("speed"), self.ask("mute")))
+                last = (time.time(), ws.t)
+                if len(fast) == 6:
+                    self.shot("playing_3x")
+            yield 0.05
+        self.assertEqual(set(fast), {(3, True)})
+        self.assertAlmostEqual((last[1] - begin[1]) / (last[0] - begin[0]), 1, delta=0.2)       # final time runs like the clock
+        yield from self.until(lambda: self.ask("speed") == 1 and not self.ask("mute"))
+        self.key("<space>")
         yield 0.3
         self.assertTrue(self.ask("pause"))
         ws.escape()
@@ -285,8 +331,9 @@ class WholeJob(unittest.TestCase):
         yield from self.until(lambda: win.ws is not None)
         ws = win.ws
         self.assertEqual(ws.model.spec, self.kept)
-        yield from self.until(lambda: ws.embed.is_running() and self.ask("time-pos") is not None)
-        self.assertAlmostEqual(self.ask("time-pos"), self.stopped_at, delta=0.1)
+        yield from self.until(lambda: ws.embed.is_running() and self.ask("time-pos") is not None and not ws.embed.loading)
+        self.assertAlmostEqual(ws.t, self.stopped_at, delta=0.04)
+        yield from self.player_at(ws.t)
         yield 0.5
         self.assertTrue(self.ask("pause"))
         self.press("Render", ws)
@@ -317,15 +364,15 @@ class WholeJob(unittest.TestCase):
         self.assertTrue(os.path.isfile(saved))
         self.run_window(self.again)
 
-        spec, src = self.kept, probe(self.video)
-        tmap = es.time_map(spec, src.fps, src.duration)
-        self.assertAlmostEqual(tmap.output_length, 40 - 4 - 9 + 3, delta=0.05)
+        spec = self.kept
+        seq = cs.sequence_of(spec, {"m1": probe_media(self.video)})
+        self.assertAlmostEqual(seq.length, 40 - 4 - 9 + 3 - 1, delta=0.01)
         numbers = [sum((f[b] > 125) << b for b in range(16)) for f in gray(self.out, "crop=640:20:0:10,scale=16:1:flags=area", 16)]
-        self.assertEqual(numbers, [p.a + (int(j * 3 + 1e-9) if p.fast else j) for p in tmap.pieces for j in range(p.n)])
-        self.assertAlmostEqual(vo.audio_duration(self.out), tmap.output_length, delta=0.06)
+        self.assertEqual(numbers, [*range(0, 300), *range(420, 600), *range(600, 870, 3), *range(870, 1170)])
+        self.assertAlmostEqual(vo.audio_duration(self.out), seq.length, delta=0.06)
 
         kinds = {fx["type"]: fx for fx in spec["overlay"]}
-        spans = {fx["type"]: (round(fx["start"] * FPS), round(fx["end"] * FPS)) for fx in es.overlay_out(spec, tmap)}
+        spans = {fx["type"]: (cs.visible(fx, seq)[0][0], cs.visible(fx, seq)[-1][1]) for fx in spec["overlay"]}
         self.assertEqual(spans, {"text": (12 * FPS, 15 * FPS), "blur": (520, 23 * FPS), "image": (5 * FPS, 8 * FPS)})
         tw, th = effect_size(kinds["text"])
 
@@ -343,6 +390,45 @@ class WholeJob(unittest.TestCase):
         a, b = spans["blur"]
         self.assertEqual(on(460, 240, 80, 40, lambda f: max(f) - min(f) < 60), (a, b, b - a))
         self.assertGreater(min(max(f) - min(f) for f in gray(self.out, "crop=40:8:440:302", 320)), 150)      # below it: stripes
+
+    def old_edit(self):
+        win = self.win
+        win.open_video(self.video)
+        yield from self.until(lambda: win.ws is not None)
+        ws, m = win.ws, win.ws.model
+        yield from self.until(lambda: ws.embed.is_running() and self.ask("time-pos") is not None and not ws.embed.loading)
+        self.assertEqual([(r["in"], r["out"], r["speed"]) for r in m.rows("clips")], [(0, 10, 1), (14, 20, 1), (20, 29, 3), (29, 40, 1)])
+        self.assertEqual([tuple(round(x, 3) for x in m.span("overlay", i)) for i in ("o1", "o2")], [(12, 15), (17.333, 23)])
+        self.assertAlmostEqual(m.span("voice", "c1")[0], 18.333, delta=0.001)
+        self.assertEqual((m.spec["voice"]["cues"][0]["text"], m.spec["original"]), ("halo", "keep"))
+        self.shot("old_edit")
+        for t, n in ((9.9, 297), (10, 420), (18, 780), (29.9, 1197)):
+            ws.seek(t)
+            yield from self.player_at(t)
+            yield from self.sees(n)
+        ws.seek(13)
+        yield from self.player_at(13)
+        yield 0.3
+        self.assertLess(self.frame().getpixel((43, 270)), 90)
+        m.split(5)
+        yield from self.until(lambda: m.save_state == "saved")
+
+    def test_an_edit_of_version_1(self):
+        t = "00:00:%06.3f"
+        old = {"version": 1, "remove": [{"id": "r1", "start": t % 10, "end": t % 14}], "fast": [{"id": "f1", "start": t % 20, "end": t % 29}],
+               "fast_factor": "3", "fast_audio": "mute", "original": "keep", "overlay": [
+                   {"id": "o1", "type": "text", "text": "Langkah 1", "x": 40, "y": 250, "size": 40, "color": "white", "bg": "black@0.8",
+                    "start": t % 16, "end": t % 19},
+                   {"id": "o2", "type": "blur", "x": 430, "y": 220, "w": 140, "h": 80, "start": t % 24, "end": t % 33}],
+               "voice": {"engine": "recorded", "cues": [{"id": "c1", "start": t % 27, "text": "halo"}]}, "source": None}
+        base = os.path.splitext(self.video)[0]
+        with open(base + ".edit.json", "w", encoding="utf-8") as f:
+            json.dump(old, f)
+        self.run_window(self.old_edit)
+        with open(base + ".edit.v1.json", encoding="utf-8") as f:
+            self.assertEqual(json.load(f), old)
+        with open(base + ".edit.json", encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["version"], 2)
 
 
 if __name__ == "__main__":

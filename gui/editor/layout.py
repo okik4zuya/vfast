@@ -6,7 +6,7 @@ import customtkinter as ctk
 
 from editor import theme
 from editor.edit_timeline import EditTimeline
-from editor.inspector.blocks import FastPage, RemovePage
+from editor.inspector.clip import ClipPage
 from editor.inspector.overlay import OverlayPage
 from editor.inspector.project import AboutPage, ProjectPage, ShortcutsPage
 from editor.inspector.render import RenderPage
@@ -14,7 +14,7 @@ from editor.inspector.settings import SettingsPage
 from editor.inspector.voice import CuePage
 from editor.stage import Stage
 
-PAGES = {"remove": RemovePage, "fast": FastPage, "overlay": OverlayPage, "voice": CuePage}
+PAGES = {"clips": ClipPage, "overlay": OverlayPage, "voice": CuePage}
 PANEL_W = 268
 
 
@@ -75,15 +75,14 @@ class Layout(ctk.CTkFrame):
         ctk.CTkFrame(low, fg_color=theme.LINE, height=1, corner_radius=0).pack(fill="x")
         bar = ctk.CTkFrame(low, fg_color="transparent", height=36)
         bar.pack(fill="x", padx=12, pady=(4, 0))
+        theme.button(bar, "Split", self.split).pack(side="left")
+        theme.button(bar, "Delete", self.delete_selected).pack(side="left")
+        ctk.CTkFrame(bar, fg_color=theme.LINE, width=1, height=18, corner_radius=0).pack(side="left", padx=10)
         theme.label(bar, "Add", muted=True).pack(side="left", padx=(0, 6))
-        theme.button(bar, "Remove", lambda: self.add_here("remove")).pack(side="left")
-        theme.button(bar, "Speed-up", lambda: self.add_here("fast")).pack(side="left")
         self.overlay_button = theme.button(bar, "Overlay ▾", lambda: self.popup_overlay(None))
         self.overlay_button.pack(side="left")
         theme.button(bar, "Voice", lambda: self.add_here("voice")).pack(side="left")
         theme.button(bar, "Fit", lambda: self.timeline.zoom_full(), width=40).pack(side="right")
-        self.result_button = theme.button(bar, "Result view", self.toggle_result)
-        self.result_button.pack(side="right", padx=4)
         self.said = tk.Label(bar, text="", width=1, anchor="center", bg=theme.BG, fg=theme.WARN_TEXT, font=("Segoe UI", 9))
         self.said.pack(side="left", fill="x", expand=True, padx=8)
         self.timeline = EditTimeline(low, self.model, self.seek, self.add_at)
@@ -128,7 +127,9 @@ class Layout(ctk.CTkFrame):
 
     def show_selected(self):
         key = self.model.selected
-        if key:
+        if key and key[0] == "clips" and isinstance(self.page, ClipPage):
+            self.page.show(key[1])                 # the same page: Split, Split, Delete goes quickly
+        elif key:
             self.show_page(PAGES[key[0]], *key)
         else:
             self.show_page(ProjectPage)
@@ -146,9 +147,6 @@ class Layout(ctk.CTkFrame):
     @property
     def showing_render(self) -> bool:
         return isinstance(self.page, RenderPage)
-
-    def show_result_button(self, on: bool):
-        theme.set_kind(self.result_button, "soft" if on else "ghost")
 
     def refresh_header(self):
         m = self.model

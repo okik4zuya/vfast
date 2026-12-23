@@ -16,6 +16,7 @@ frame rates, missing frames and other rates need no special care.
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -346,6 +347,9 @@ class ClipRender(er.Render):
             self._finish(seq, picture, files is not None, tmp, res)
         if files is not None:
             self._tidy({os.path.basename(p) for p in files})
+        for name in os.listdir(cs.work_dir(self.video)):          # big files of the first version, of no use any more
+            if re.fullmatch(r"(picture|draft)-[0-9a-f]{16}\.mp4", name):
+                _remove(os.path.join(cs.work_dir(self.video), name))
         self.on_progress("voice", 1.0)
 
     # ---- step 1 -------------------------------------------------------------------------------------------------
@@ -538,5 +542,21 @@ def silence_file(folder: str, seconds: float) -> str:
         if r.returncode:
             _remove(path + ".part")
             raise RenderError("cannot write the silence file")
+        os.replace(path + ".part", path)
+    return path
+
+
+def black_file(folder: str, seconds: float) -> str:
+    """A small black video, at least `seconds` long, made once: stands in for a file that is gone in the preview."""
+    minutes = int(max(seconds, 1.0) // 60) + 1
+    path = os.path.join(folder, f"black-{minutes}.mp4")
+    if not os.path.isfile(path):
+        os.makedirs(folder, exist_ok=True)
+        r = subprocess.run([ffmpeg_path(), "-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=64x36:r=5", "-t", str(minutes * 60),
+                            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-f", "mp4", path + ".part"],
+                           stdin=subprocess.DEVNULL, capture_output=True, creationflags=_FLAGS)
+        if r.returncode:
+            _remove(path + ".part")
+            raise RenderError("cannot write the black video")
         os.replace(path + ".part", path)
     return path

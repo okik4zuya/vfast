@@ -10,10 +10,11 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from core import editspec as es, voiceover as vo  # noqa: E402
-from core.edit_render import probe  # noqa: E402
+from core import clipspec as cs, voiceover as vo  # noqa: E402
+from core.clip_render import clips_dir, probe_media  # noqa: E402
 from core.mpv_ipc import query_property  # noqa: E402
 from core.paths import ffmpeg_path, mpv_path  # noqa: E402
+from core.sidecar import read_file  # noqa: E402
 from editor.inspector.voice import KeyForm, VoiceRow  # noqa: E402
 from tests import test_editor_e2e as e2e  # noqa: E402
 from tests.test_edit_render import loud, onset  # noqa: E402
@@ -33,7 +34,7 @@ def band(path, chain):
 
 @unittest.skipUnless(os.path.exists(ffmpeg_path()) and os.path.exists(mpv_path()), "bundled ffmpeg / mpv missing")
 class VoiceJob(e2e.WholeJob):
-    test_edit_close_reopen_render = None                  # that one has its own file
+    test_edit_close_reopen_render = test_an_edit_of_version_1 = None          # those have their own file
 
     def setUp(self):
         super().setUp()
@@ -48,7 +49,7 @@ class VoiceJob(e2e.WholeJob):
 
     def opened(self):
         yield from self.until(lambda: self.win.ws is not None)
-        yield from self.until(lambda: self.win.ws.embed.is_running() and self.ask("time-pos") is not None)
+        yield from self.until(lambda: self.win.ws.embed.is_running() and self.ask("time-pos") is not None and not self.win.ws.embed.loading)
         yield 0.4
 
     def write(self, text):
@@ -81,7 +82,7 @@ class VoiceJob(e2e.WholeJob):
         ws, m = self.win.ws, self.win.ws.model
         m.select("voice", cue_id)
         yield 0.1
-        start = m.tmap.to_output(m.span("voice", cue_id)[0])
+        start = m.span("voice", cue_id)[0]
         self.press("▶ Play", ws.page)
         pipe = rf"\\.\pipe\vfast-voice-{os.getpid()}-{id(ws.cue_player)}-{ws.cue_player._run}"
         off, shown = [], False
@@ -92,13 +93,13 @@ class VoiceJob(e2e.WholeJob):
             p = self.ask("time-pos")
             took = time.monotonic() - a
             if v and p and took < 0.03:
-                off.append(m.tmap.to_output(p) - start - v)
+                off.append(m.seq.from_player(p) - start - v)
             if len(off) > 4 and not shown:
                 shown = True
                 self.shot(name)
             yield 0.05
         yield from self.until(lambda: self.ask("pause") and self.ask("volume") == 100 and self.ask("aid") == 1)
-        yield from self.player_at(m.tmap.next_kept(m.span("voice", cue_id)[0]))
+        yield from self.player_at(start)
         self.offsets.append(off)
 
     # ---- the job -------------------------------------------------------------------------------------------------------
@@ -107,11 +108,16 @@ class VoiceJob(e2e.WholeJob):
         win.open_video(self.video)
         yield from self.opened()
         ws, m = win.ws, win.ws.model
-        r, f = m.add("remove", 10), m.add("fast", 20)
-        m.set_span("remove", r, 10, 14)
-        m.set_span("fast", f, 20, 29)
-        self.click(16)
-        yield from self.player_at(16)
+        m.split(10)
+        m.split(14)
+        m.delete("clips", m.selected[1])
+        m.split(16)
+        m.split(25)
+        m.set_speed(m.selected[1], 3)
+        yield 0.2
+        self.assertAlmostEqual(m.total, 30, delta=0.001)
+        self.click(12)
+        yield from self.player_at(12)
         self.press("Voice", ws)
         yield from self.until(lambda: ws.mics.names)
         self.shot("cue_empty")
@@ -124,10 +130,10 @@ class VoiceJob(e2e.WholeJob):
 
         c = ws.timeline.canvas                                            # double-click on the Voice track, in the speed-up
         for _ in range(2):
-            c.event_generate("<ButtonPress-1>", x=self.x(27), y=self.track_y(3))
-            c.event_generate("<ButtonRelease-1>", x=self.x(27), y=self.track_y(3))
+            c.event_generate("<ButtonPress-1>", x=self.x(18.333), y=self.track_y(2))
+            c.event_generate("<ButtonRelease-1>", x=self.x(18.333), y=self.track_y(2))
         yield 0.7
-        m.set_span("voice", m.selected[1], 27, None)
+        m.set_span("voice", m.selected[1], 18 + 1 / 3)
         self.write("Bagian ini dipercepat.")
         yield from self.record(2.2)
         self.assertEqual([x["id"] for x in m.rows("voice")], ["c1", "c2"])
@@ -166,8 +172,8 @@ class VoiceJob(e2e.WholeJob):
         self.assertEqual(m.warnings, [])
         yield from self.render(self.first)
         self.assertEqual(self.pictures, ["made"])
-        picture = [n for n in os.listdir(es.work_dir(self.video)) if n.startswith("picture-")]
-        when = os.path.getmtime(os.path.join(es.work_dir(self.video), picture[0]))
+        made = {n: os.path.getmtime(os.path.join(clips_dir(self.video), n)) for n in os.listdir(clips_dir(self.video))}
+        self.assertEqual(len(made), 4)
 
         ws.show_block()                                                   # now ElevenLabs speaks the same cues
         ws.page._set_source("ElevenLabs")
@@ -197,8 +203,7 @@ class VoiceJob(e2e.WholeJob):
         self.shot("settings")
         yield from self.render(self.second)
         self.assertEqual(self.pictures, ["made", "reused"])
-        self.assertEqual([n for n in os.listdir(es.work_dir(self.video)) if n.startswith("picture-")], picture)
-        self.assertEqual(os.path.getmtime(os.path.join(es.work_dir(self.video), picture[0])), when)
+        self.assertEqual({n: os.path.getmtime(os.path.join(clips_dir(self.video), n)) for n in os.listdir(clips_dir(self.video))}, made)
 
     def find(self, where, cls):
         if isinstance(where, cls):
@@ -206,12 +211,12 @@ class VoiceJob(e2e.WholeJob):
         return next((f for c in where.winfo_children() if (f := self.find(c, cls))), None)
 
     def measure(self, path, spec, chain, name):
-        tmap = es.time_map(spec, probe(self.video).fps, 40.0)
+        seq = cs.sequence_of(spec, {"m1": probe_media(self.video)})
         voice, orig = band(path, chain), band(path, "lowpass=f=700,lowpass=f=700,lowpass=f=700")
         rows = []
         for cue in spec["voice"]["cues"]:
             clip = vo.active_clip(cue, spec["voice"])
-            start = tmap.to_output(vo.time_or_none(cue["start"]))
+            start = cs.cue_start(cue, seq)
             end = start + clip["duration"]
             lead = clip.get("onset", 0.0)
             rows.append((start, end))
@@ -233,7 +238,7 @@ class VoiceJob(e2e.WholeJob):
     def test_voice_from_adding_to_the_file(self):
         self.first, self.second = os.path.join(self.dir, "one.mp4"), os.path.join(self.dir, "two.mp4")
         self.run_window(self.edit)
-        self.assertEqual(sorted(os.listdir(vo.rec_dir(es.voice_home(self.video)))), ["c1-t1.flac", "c1-t2.flac", "c2-t1.flac"])
+        self.assertEqual(sorted(os.listdir(vo.rec_dir(cs.voice_home(self.video)))), ["c1-t1.flac", "c1-t2.flac", "c2-t1.flac"])
         self.run_window(self.again)
         for off in self.offsets:
             print("picture ahead of voice, s:", " ".join(f"{x:+.2f}" for x in off))
@@ -242,7 +247,7 @@ class VoiceJob(e2e.WholeJob):
         with open(os.path.splitext(self.video)[0] + ".edit.json", encoding="utf-8") as f:
             text = f.read()
         self.assertNotIn(GOOD, text)
-        last = es.sanitize_edit(json.loads(text))[0]
+        last = read_file(os.path.splitext(self.video)[0] + ".edit.json", cs.EDIT)[0]
         self.assertEqual(last["voice"]["cues"][0]["takes"], self.kept["voice"]["cues"][0]["takes"])     # the takes are still there
         self.measure(self.first, self.kept, "highpass=f=1000,highpass=f=1000", "recorded")
         self.measure(self.second, last, "highpass=f=2000,highpass=f=2000", "ElevenLabs")

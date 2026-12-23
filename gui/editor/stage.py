@@ -7,7 +7,7 @@ from PIL import ImageTk
 
 from core.overlay_assets import effect_size
 from editor import theme
-from widgets.mpv_embed import MpvEmbed
+from editor.clip_embed import ClipEmbed
 
 GRIP = 9                  # px: a corner can be grabbed this close
 
@@ -20,7 +20,7 @@ class Stage(ctk.CTkFrame):
         self.pack_propagate(False)
         self.grid_propagate(False)
         self.on_place, self.on_pick, self.on_done = on_place, on_pick, on_done
-        self.embed = MpvEmbed(self)
+        self.embed = ClipEmbed(self)
         self.canvas = tk.Canvas(self, bg=theme.VIDEO_BG, highlightthickness=0)
         self.video_size = (16, 9)
         self.still = None

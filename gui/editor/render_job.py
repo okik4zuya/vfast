@@ -3,13 +3,14 @@ thread."""
 import copy
 import threading
 
-from core.edit_render import Render, Result
+from core.clip_render import ClipRender
+from core.edit_render import Result
 
 
 class RenderJob:
     """state: idle | running | done | failed | stopped"""
 
-    def __init__(self, post, on_change=lambda: None, render=Render):
+    def __init__(self, post, on_change=lambda: None, render=ClipRender):
         self._post, self.on_change, self._render = post, on_change, render
         self.state = "idle"
         self.result: Result | None = None

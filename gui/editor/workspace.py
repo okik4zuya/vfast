@@ -1,26 +1,29 @@
-"""One open video at work: the layout plus player, live overlays, moving an overlay, saving and rendering."""
+"""One open video at work: the layout plus player, live overlays, moving an overlay, saving and rendering.
+
+`self.t` and every time here are final seconds (the finished video); the player counts the clips at 1x (core/sequence.py)."""
 import os
 import subprocess
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
-from core import editspec as es
-from core.cut import ranges_payload
+from core import clipspec as cs
+from core.clip_render import probe_media
+from core.edit_render import RenderError
 from core.live_overlay import LiveOverlay
 from core.overlay_assets import effect_size, image_size
 from core.play import play
 from core.timeline_player import TimelinePlayer
-from core.voiceover import clip_path, time_or_none
-from editor import recent, theme
+from core.voiceover import clip_path
+from editor import preview, recent, theme
 from editor.cue_player import CuePlayer
 from editor.eleven import Eleven
 from editor.layout import Layout
 from editor.recording import Mics, Recording
 from editor.render_job import RenderJob
-from editor.still import Still, active, grab
+from editor.still import Still, active, grab_final
 
-ROTATE = {0: "", 90: "transpose=1", 180: "hflip,vflip", 270: "transpose=2"}
+VIDEOS = [("Videos", "*.mp4 *.mkv *.mov *.m4v *.webm *.avi"), ("All files", "*.*")]
 IMAGES = [("Images", "*.png *.jpg *.jpeg *.webp *.bmp"), ("All files", "*.*")]
 PUSH_MS = 120             # the preview follows a change this fast
 
@@ -30,10 +33,10 @@ class Workspace(Layout):
         """post(fn): run fn on the Tk thread; on_open(): the user wants another video."""
         self.post, self.open_other = post, on_open
         self.t = 0.0                          # where the playhead is
-        self.result_view = False
         self._still_wish = 0                  # number of the newest wish for a still frame
         self._push_job = self._load_job = self._voice_job = None
-        self._graph = self._ranges = None     # what the player has
+        self._row = self._graph = self._speeds = None     # what the player has
+        self._seq = model.seq                 # the clips `t` belongs to
         super().__init__(parent, model, RenderJob(post, self._render_changed))
         self.live = LiveOverlay()
         self.embed = self.stage.embed
@@ -41,96 +44,129 @@ class Workspace(Layout):
                                      log=lambda text: None, tag="Editor")
         self.mics = Mics(post, self._voice_changed)
         self.eleven = Eleven(model, post, self._voice_changed, self._ask_generate)
-        self.cue_player = CuePlayer(self.embed, post, self._cue_player_changed)
+        self.cue_player = CuePlayer(self.embed, post, self._voice_changed)
         self.rec = Recording(model, post, self.after, self.after_cancel, self.cue_player, self._voice_changed)
-        self._sim = False                     # what the player was told last
         src = model.source
         self.stage.set_video_size(src.width, src.height)
         self.timeline.set_fps(float(src.fps))
         model.on_change, model.on_select, model.on_saved = self._changed, self._selected, self.refresh_header
         self.timeline.refresh()
         self.show_selected()
-        self.t = min(recent.position(src.path), max(model.total - 0.5, 0.0))
+        self.t = self._on_frame(min(recent.position(src.path), max(model.total - 0.5, 0.0)))
         self.timeline.set_playhead(self.t)
         self._load_job = self.after(60, self._load_player)
 
     # ---- player ----------------------------------------------------------------------------------------------
     def _load_player(self):
         self._load_job = None
-        src = self.model.source
-        self._graph = self._make_graph()
-        options = ("--pause",) + (("--video-rotate=no",) if src.rotation else ())
         try:
-            self.embed.load(src.path, start=f"{self.t:.3f}", vf=self._graph, options=options)
+            self.embed.start(("--video-rotate=no",) if self.model.source.rotation else ())
         except OSError as exc:
             self.toast(f"The player could not be started: {exc}")
             return
-        self._push_ranges()
+        self._push()
         self.player.start()
         self.embed.surface.focus_set()
 
-    def _player_at(self, t):
-        if t is None or self.moving:
+    def _on_frame(self, t: float) -> float:
+        fps = float(self.model.seq.fps)
+        return max(round(t * fps), 0) / fps
+
+    def _final(self, position: float) -> float:
+        """What the player says -> final time, on a frame."""
+        return self._on_frame(self.model.seq.from_player(position))
+
+    def _seek_time(self, t: float) -> float:
+        """Final time -> where the player goes; the end shows the last frame."""
+        return self.model.seq.player_seek(min(t, max(self.model.total - self.model.frame, 0.0)))
+
+    def _player_at(self, position):
+        if position is None or self.moving or self.embed.loading or not self.model.seq.items:
             return
-        self.t = t
-        self.timeline.set_playhead(t)
+        self.t = self._final(position)
+        self.timeline.set_playhead(self.t)
 
     def seek(self, t: float, final: bool = True):
         self.end_move()
         if self.cue_player.cue:
             self.cue_player.stop(back=False)
-        self.t = t
-        self.player.seek(t, final)
+        self.t = self._on_frame(min(t, self.model.total))
+        self.player.seek(self._seek_time(self.t), final)
 
     def with_playhead(self, do):
         """do(seconds): exact also while the video plays."""
-        if self.timeline.playing and not self.moving:
-            self.embed.get_time_pos_async(lambda t: do(self.t if t is None else t))
+        if self.timeline.playing and not self.moving and not self.embed.loading:
+            self.embed.get_time_pos_async(lambda p: do(self.t if p is None or self.embed.loading else self._final(p)))
         else:
             do(self.t)
 
     def _make_graph(self) -> str:
-        return self.live.graph(self.model.spec["overlay"], self.model.total, ROTATE[self.model.source.rotation])
+        m = self.model
+        if not m.seq.items:
+            return ""
+        return self.live.graph(cs.player_overlays(m.spec, m.seq), m.seq.player_length, preview.fit(m.seq))
+
+    def _make_row(self) -> tuple[str, int]:
+        try:
+            return preview.row(self.model.seq, self.live.folder)
+        except (RenderError, OSError) as exc:
+            self.toast(f"The clips cannot be shown: {exc}")
+            return "", 1
 
     def _push_soon(self):
         if self._push_job is None:
             self._push_job = self.after(PUSH_MS, self._push)
 
     def _push(self):
-        self._push_job = None
-        graph = self._make_graph()
-        if graph != self._graph:
-            self._graph = graph
+        """Gives the player what is new. Other clips are loaded together with their overlays and speeds."""
+        if self._push_job is not None:
+            self.after_cancel(self._push_job)
+            self._push_job = None
+        row, graph, speeds = self._make_row(), self._make_graph(), preview.speeds(self.model.spec, self.model.seq)
+        now, (self._row, self._graph, self._speeds) = (self._row, self._graph, self._speeds), (row, graph, speeds)
+        if row != now[0] or (self.embed.loading and (row, graph, speeds) != now):
+            if self.cue_player.cue:
+                self.cue_player.stop(back=False)          # its picture is not there any more
+            at = self._seek_time(self.t)
+            self.embed.show_clips(*row, graph, at, speeds)
+            self.player.poller.jumped(at)                 # an answer that is on its way is about the old clips
+            return
+        if graph != now[1]:
             self.embed.set_video_filter(graph)
-        self._push_ranges()
+        if speeds != now[2]:
+            self.embed.set_ranges(speeds)
 
-    def _push_ranges(self):
-        m = self.model
-        payload = ranges_payload(es.plan_of(m.spec, m.total), m.total, es.factor_of(m.spec), m.spec["fast_audio"])
-        if payload != self._ranges:
-            self._ranges = payload
-            self.embed.set_ranges(payload, sim=self._sim)
-
-    def toggle_result(self):
-        self.end_move()
-        self.result_view = not self.result_view
-        self.show_result_button(self.result_view)
-        self._cue_player_changed()
-
-    def _cue_player_changed(self):
-        """A cue is always heard with the picture as it will be: cuts skipped, speed-ups fast."""
-        sim = self.result_view or self.cue_player.active
-        if sim != self._sim:
-            self._sim = sim
-            self.embed.set_simulate(sim)
-        self._voice_changed()
+    def _follow(self):
+        """After an edit the playhead stays on the picture it was on; when that is gone, where it was cut out."""
+        old, new = self._seq, self.model.seq
+        self._seq, here = new, old.at(self.t)
+        if here is None or not new.items:
+            self.t = 0.0 if not new.items else min(self.t, new.length)
+        elif self.t < old.length:
+            clip, at = here
+            t = new.final(clip.id, at) if clip.id in new else None
+            if t is None:                                # split or joined: the same picture in another clip
+                t = next((x for p in new.items if p.clip.file == clip.file and (x := new.final(p.clip.id, at)) is not None
+                          and abs(x - self.t) < 0.05), None)
+            if t is None and clip.id in new:             # trimmed away: the edge
+                t = new.seconds(new[clip.id])[0 if at < new[clip.id].clip.start else 1]
+            elif t is None:                              # deleted
+                t = old.seconds(old[clip.id])[0]
+            self.t = t
+        self.t = self._on_frame(min(self.t, new.length))
+        self.timeline.set_playhead(self.t)
 
     # ---- the model changed -------------------------------------------------------------------------------------
     def _changed(self):
         self.timeline.refresh()
+        if self.model.seq is not self._seq:
+            self._follow()
         self.page.sync()
         self.refresh_header()
-        self._push_soon()
+        if self._row is not None and self._make_row() != self._row:
+            self._push()                                  # at once: until then the player's positions mean something else
+        else:
+            self._push_soon()
         self._sync_still()
 
     def _selected(self):
@@ -178,14 +214,22 @@ class Workspace(Layout):
 
         def do(t):
             if self.model.selected == key and not self.model.mark(*key, is_start, t):
-                self.toast("Start must be before End." if key[0] != "voice" else "A cue has only a Start.")
+                self.toast({"voice": "A cue has only a Start.", "clips": "Go to a moment inside this clip first."}.get(
+                    key[0], "Start must be before End."))
+        self.with_playhead(do)
+
+    def split(self):
+        def do(t):
+            if not self.model.split(t):
+                self.toast("Go to a moment inside a clip first." if self.model.seq.items else "There is no clip to split.")
+        self.end_move()
         self.with_playhead(do)
 
     def delete_selected(self):
         if self.model.selected == ("voice", self.rec.cue) and self.rec.busy:
             self.toast("Stop the recording first.")
         elif self.model.selected:
-            self.model.delete(*self.model.selected)
+            self.toast(self.model.delete(*self.model.selected))
 
     def undo(self):
         self.page.commit()
@@ -229,9 +273,7 @@ class Workspace(Layout):
         return self.model.selected[1] if self.model.selected and self.model.selected[0] == "voice" else ""
 
     def _cue_start(self, cue_id: str) -> float | None:
-        """Where its picture starts: at the cut when the cue lies in a removed part."""
-        t = time_or_none(self.model.row("voice", cue_id)["start"])
-        return self.model.tmap.next_kept(t) if t is not None and t < self.model.total else None
+        return cs.cue_start(self.model.row("voice", cue_id), self.model.seq)
 
     def record(self):
         cid = self.cue_id
@@ -241,7 +283,7 @@ class Workspace(Layout):
         self.cue_player.stop()
         self.page.commit()
         start = self._cue_start(cid)
-        why = self.rec.start(cid, self.mics.ready, self.t if start is None else start)
+        why = self.rec.start(cid, self.mics.ready, self._seek_time(self.t if start is None else start))
         if why:
             self.toast(why)
 
@@ -260,9 +302,9 @@ class Workspace(Layout):
             self.end_move()
             start, path = self._cue_start(cid), clip_path(m.row("voice", cid), m.spec["voice"], m.home)
             if start is None:
-                self.toast("Nothing of the video is left where this cue starts.")
+                self.toast("This cue has no place in the video. Move it to the playhead first.")
             elif path and os.path.isfile(path):
-                self.cue_player.play(cid, path, start, m.spec["original"] != "keep")
+                self.cue_player.play(cid, path, self._seek_time(start), m.spec["original"] != "keep")
 
     def generate(self, cue_id: str = ""):
         self.page.commit()
@@ -278,8 +320,33 @@ class Workspace(Layout):
         elif w.fix == "Generate again":
             self.show_block(w.track, w.id)               # its progress and its problems are shown there
             self.generate(w.id)
+        elif w.kind == "file_missing":
+            self._choose_file(w.value)
         else:
-            self.model.fix(w)
+            self.with_playhead(lambda t: self.model.fix(w, t))
+
+    def _choose_file(self, file_id: str):
+        """Another place or name for a file of the edit that is gone."""
+        path = filedialog.askopenfilename(parent=self.winfo_toplevel(), title="Choose the file again", filetypes=VIDEOS)
+        if not path:
+            return
+        video = self.model.video
+
+        def work():
+            try:
+                m, why = probe_media(os.path.normpath(path)), ""
+            except RenderError as exc:
+                m, why = None, str(exc)
+            self.post(lambda: done(m, why))
+
+        def done(m, why):
+            if self.model.video != video or not any(f["id"] == file_id for f in self.model.spec["files"]):
+                return
+            if m is None:
+                self.toast(f"{os.path.basename(path)} cannot be used: {why}")
+            else:
+                self.model.relink(file_id, m)
+        threading.Thread(target=work, daemon=True).start()
 
     def discard(self, w):
         self.rec.discard(w.id)
@@ -289,19 +356,17 @@ class Workspace(Layout):
         if self.moving:
             self.end_move()
             return
-        key, src = self.model.selected, self.model.source
+        key, seq = self.model.selected, self.model.seq
         fx = self.model.current
         if not key or key[0] != "overlay" or effect_size(fx) is None:
             self.toast("This overlay is not complete yet.")
             return
         span = self.model.span(*key)
         if span is None:
-            self.toast("Its times cannot be used.")
+            self.toast("This overlay lies in a part that is trimmed away.")
             return
-        frame = 1 / float(src.fps)
-        t = self.t if span[0] <= self.t < span[1] else span[0]
-        t = min(t, max(self.model.total - frame, 0.0))
-        self.player.goto(t)                       # pauses it too
+        t = self._on_frame(self.t if active(fx, self.t, seq) else span[0])
+        self.player.goto(self._seek_time(t))      # pauses it too
         self.t = t
         self.timeline.set_playhead(t)
         self._still_wish += 1
@@ -310,29 +375,33 @@ class Workspace(Layout):
 
         def work():
             try:
-                img = grab(src.path, t, frame)
+                img = grab_final(seq, t)
             except OSError:
                 img = None
-            self.post(lambda: self._show_still(wish, img, t))
+            self.post(lambda: self._show_still(wish, img, t, seq))
         threading.Thread(target=work, daemon=True).start()
 
-    def _show_still(self, wish: int, img, t: float):
+    def _show_still(self, wish: int, img, t: float, seq):
         if wish != self._still_wish or not (self.model.selected and self.model.selected[0] == "overlay"):
             return
+        if seq is not self.model.seq and seq.items != self.model.seq.items:
+            return                                    # other clips meanwhile
         if img is None:
             self.toast("This frame of the video could not be read.")
             return
         self.toast("")
         self.moving = True
         m = self.model
-        self.stage.show_still(Still(img, t, m.source.width, m.total), m.spec["overlay"], m.selected[1])
+        self.stage.show_still(Still(img, t, m.source.width, m.seq), m.spec["overlay"], m.selected[1])
         self.page.sync()
 
     def _sync_still(self):
         if not self.moving:
             return
         m = self.model
-        if m.selected and m.selected[0] == "overlay" and active(m.current, self.stage.still.seconds, m.total):
+        still, same = self.stage.still, self.stage.still.seq.items == m.seq.items
+        still.seq = m.seq
+        if same and m.selected and m.selected[0] == "overlay" and active(m.current, still.seconds, m.seq):
             self.stage.update_still(m.spec["overlay"], m.selected[1])
         else:
             self.end_move()
@@ -353,7 +422,7 @@ class Workspace(Layout):
         """A click beside the box: the topmost other overlay there."""
         m = self.model
         for fx in reversed(m.spec["overlay"]):
-            size = effect_size(fx) if active(fx, self.stage.still.seconds, m.total) else None
+            size = effect_size(fx) if active(fx, self.stage.still.seconds, m.seq) else None
             if size and 0 <= x - int(fx["x"]) <= size[0] and 0 <= y - int(fx["y"]) <= size[1]:
                 m.select("overlay", fx["id"])
                 return
@@ -370,13 +439,18 @@ class Workspace(Layout):
         self.end_move()
         if self.cue_player.cue:
             self.cue_player.stop(back=False)
-        self.embed.seek_relative(seconds)
+
+        def go(t):
+            self.t = self._on_frame(min(max(t + seconds, 0.0), max(self.model.total - self.model.frame, 0.0)))
+            self.player.poller.jumped(self._seek_time(self.t))
+            self.embed.seek_on(self._seek_time(self.t))
+        self.with_playhead(go)
 
     def go_start(self):
         self.seek(0.0)
 
     def go_end(self):
-        self.seek(max(self.model.total - 1 / float(self.model.source.fps), 0.0))
+        self.seek(max(self.model.total - self.model.frame, 0.0))
 
     def escape(self):
         if self.moving:

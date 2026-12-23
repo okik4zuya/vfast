@@ -11,7 +11,7 @@ DANGER = "#f09595"
 WARN_BG, WARN_TEXT = "#633806", "#fac775"
 BAD, REC = "#e24b4a", "#ff6b6b"
 # (fill, text) per track
-TRACK = {"remove": ("#791f1f", "#f7c1c1"), "fast": ("#085041", "#9fe1cb"), "overlay": ("#3c3489", "#cecbf6"),
+TRACK = {"clips": ("#085041", "#9fe1cb"), "overlay": ("#3c3489", "#cecbf6"),
          "voice": ("#633806", "#fac775")}
 
 

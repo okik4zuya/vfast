@@ -1,0 +1,114 @@
+-- vfast_clips.lua - the player of vfast Editor: speed per clip, and the clock of the finished video.
+--
+-- mpv plays the clips one after another at 1x (an EDL). Python (editor/clip_embed.py) sends ONE message:
+--   script-message vfast-state '{"rev":N,"segs":[[start,end,speed,final start],...],"length":T,"audio":"mute"|"keep"}'
+-- start / end are player seconds, "final start" is where the clip begins in the finished video, "length" how long that is.
+-- While a clip with a speed plays, the player runs at that speed (without sound unless audio is "keep"); the user's own
+-- speed and mute come back after it. The message number is published as user-data/vfast/rev once it is applied.
+
+local utils = require 'mp.utils'
+
+local EPS = 0.001
+local st = { segs = {}, length = 0, audio = "mute" }
+local applied, user_speed, user_mute = nil, nil, nil   -- the speed we set and what to restore; nil = we changed nothing
+local shown = nil
+local overlay = mp.create_osd_overlay("ass-events")
+
+-- ASS override tags are written with "@" (a literal backslash is easily mangled by tooling)
+local function ass(text) return (text:gsub("@", string.char(92))) end
+
+local function clip_at(t)
+  local lo, hi = 1, #st.segs
+  while lo < hi do
+    local mid = math.floor((lo + hi + 1) / 2)
+    if t + EPS >= st.segs[mid][1] then lo = mid else hi = mid - 1 end
+  end
+  return st.segs[lo]
+end
+
+local function restore()
+  if applied ~= nil then
+    mp.set_property_number("speed", user_speed)
+    applied, user_speed = nil, nil
+  end
+  if user_mute ~= nil then
+    mp.set_property_bool("mute", user_mute)
+    user_mute = nil
+  end
+end
+
+local function clock(t)
+  local d = math.floor(math.max(t, 0) * 10 + 0.5)
+  local s = math.floor(d / 10)
+  local text = string.format("%02d.%d", s % 60, d % 10)
+  local m = math.floor(s / 60)
+  if m >= 60 then return string.format("%d:%02d:%s", math.floor(m / 60), m % 60, text) end
+  return string.format("%d:%s", m, text)
+end
+
+local function draw(t, seg)
+  local w, h = mp.get_osd_size()
+  if not w or w < 1 or not h or h < 1 then return end
+  local lines = {}
+  if seg then
+    local now = math.min(seg[4] + math.max(t - seg[1], 0) / seg[3], st.length)
+    local fs = math.max(12, math.floor(h * 0.045 + 0.5))
+    local head = "@bord" .. math.max(2, math.floor(fs / 9)) .. "@shad0@1c&HFFFFFF&@3c&H000000&}"
+    lines[1] = ass(string.format("{@an7@pos(%d,%d)@fs%d", 8, 6, fs) .. head) .. clock(now) .. " / " .. clock(st.length)
+    if seg[3] ~= 1 then
+      local note = string.format("%gx", seg[3])
+      if st.audio ~= "keep" then note = note .. ", no sound" end
+      lines[2] = ass(string.format("{@an9@pos(%d,%d)@b1@fs%d", w - 8, 6, fs) .. head) .. note
+    end
+  end
+  local text = table.concat(lines, string.char(10))
+  local key = w .. "x" .. h .. text
+  if key == shown then return end
+  shown = key
+  if #lines == 0 then
+    overlay:remove()
+  else
+    overlay.res_x, overlay.res_y, overlay.data = w, h, text
+    overlay:update()
+  end
+end
+
+local function on_pos(_, t)
+  local seg = t and clip_at(t) or nil
+  draw(t, seg)
+  if t == nil then return end
+  if not seg or seg[3] == 1 then
+    restore()
+    return
+  end
+  if applied ~= seg[3] then
+    if applied == nil then user_speed = mp.get_property_number("speed", 1) end
+    applied = seg[3]
+    mp.set_property_number("speed", applied)
+  end
+  if st.audio ~= "keep" and user_mute == nil and not mp.get_property_bool("mute", false) then
+    user_mute = false
+    mp.set_property_bool("mute", true)
+  end
+end
+
+local function again()
+  on_pos(nil, mp.get_property_number("time-pos"))
+end
+
+mp.observe_property("time-pos", "number", on_pos)
+for _, prop in ipairs({ "osd-width", "osd-height" }) do
+  mp.observe_property(prop, "number", again)
+end
+
+mp.register_script_message("vfast-state", function(json)
+  local t = utils.parse_json(json)
+  if type(t) ~= "table" then return end
+  st.segs, st.length = t.segs or {}, tonumber(t.length) or 0
+  if t.audio ~= st.audio then restore() end
+  st.audio = (t.audio == "keep") and "keep" or "mute"
+  again()
+  pcall(mp.set_property_native, "user-data/vfast/rev", tonumber(t.rev) or 0)
+end)
+
+mp.register_event("shutdown", restore)

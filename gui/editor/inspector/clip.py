@@ -1,0 +1,79 @@
+"""Page of a selected clip: the piece of its file it shows, and its speed."""
+import os
+
+from core import voiceover as vo
+from core.clipspec import MAIN, SPEED_MAX, SPEED_MIN
+from core.cut import parse_time
+from editor import theme
+from editor.inspector.base import WRAP, BlockPage
+
+
+class ClipPage(BlockPage):
+    SPEEDS = ["1x", "2x", "3x", "4x", "6x"]
+
+    @property
+    def clip(self):
+        return self.model.seq[self.row_id].clip
+
+    def build(self):
+        self.file = theme.label(self, muted=True, wrap=WRAP)
+        self.file.pack(fill="x", pady=(0, 4))
+        for name, edge in (("In", "in"), ("Out", "out")):
+            r = self.row()
+            theme.button(r, name, lambda e=edge: self.ws.mark(e == "in"), "soft", 52).pack(side="left")
+            self.field(r, lambda e=edge: vo.fmt_time(self.data.get(e, 0.0)), lambda text, e=edge: self._set_time(e, text)).pack(side="right")
+        self.length = self.value("Length")
+        r = self.row("Speed")
+        self.field(r, lambda: f"{self.data.get('speed', 1):g}", self._set_speed, 54).pack(side="right")
+        self.speed = theme.choice(self, self.SPEEDS, lambda v: self._set_speed(v))
+        self.speed.pack(fill="x", pady=(2, 0))
+        self.quiet = theme.label(self, "Sound of all sped-up clips", muted=True)
+        self.sound = theme.choice(self, ["Mute", "Keep"], lambda v: self.model.change(fast_audio=v.lower()))
+        self.low = self.row()
+        theme.button(self.low, "Split here", self.ws.split, "soft").pack(side="left")
+        theme.button(self.low, "Delete clip", self.ws.delete_selected, "danger").pack(side="right")
+
+    def show(self, clip_id: str):
+        self.commit()
+        self.row_id, self.warnings.key = clip_id, (self.track, clip_id)
+        self.sync()
+
+    def _set_time(self, edge: str, text: str) -> str:
+        """Seconds of the file. Outside of it, or beyond the other edge: as far as it goes."""
+        try:
+            t = parse_time(text)
+        except ValueError:
+            self.ws.toast("Not a time. Write it as 1:23.5 or 00:01:23.500.")
+            return "bad"
+        self.model.trim(self.row_id, edge, t)
+        return ""
+
+    def _set_speed(self, text: str) -> str:
+        try:
+            f = float(text.strip().rstrip("xX").replace(",", "."))
+        except ValueError:
+            f = 0.0
+        if not SPEED_MIN <= f <= SPEED_MAX:
+            self.ws.toast(f"Speed goes from {SPEED_MIN:g} to {SPEED_MAX:g}.")
+            return "bad"
+        if f != self.clip.speed:
+            self.model.set_speed(self.row_id, f)
+        return ""
+
+    def sync(self):
+        if not self.data:
+            return
+        super().sync()
+        m, c, span = self.model, self.clip, self.model.span("clips", self.row_id)
+        self.file.configure(text=os.path.basename(m.media[c.file].path) + ("" if c.file == MAIN else "  (other file)"))
+        final = theme.clock(span[1] - span[0])
+        self.length.configure(text=final if c.speed == 1 else f"{theme.clock(c.end - c.start)}  →  {final}")
+        now = f"{c.speed:g}x"
+        self.speed.set(now if now in self.SPEEDS else "")
+        self.sound.set(m.spec["fast_audio"].capitalize())
+        for w in (self.quiet, self.sound):
+            w.pack_forget()
+        if c.speed != 1:
+            self.quiet.pack(fill="x", pady=(10, 2), before=self.low)
+            self.sound.pack(fill="x", before=self.low)
+        self.low.pack_configure(pady=(14, 0))

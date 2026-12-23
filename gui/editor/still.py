@@ -6,10 +6,12 @@ import sys
 
 from PIL import Image, ImageFilter
 
-from core import editspec as es
+from core import clipspec as cs
+from core.clip_render import fit_box
 from core.overlay import effect_problem
 from core.overlay_assets import draw_text, effect_size
 from core.paths import ffmpeg_path
+from core.sequence import Media, Sequence
 
 _NOWIN = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
@@ -26,9 +28,29 @@ def grab(path: str, seconds: float, frame: float = 1 / 30) -> Image.Image | None
     return None
 
 
-def active(fx: dict, t: float, total: float) -> bool:
-    span = es.span_of(fx, total)
-    return span is not None and span[0] - 1e-3 <= t <= span[1] and effect_problem(fx) is None
+def grab_final(seq: Sequence, t: float) -> Image.Image | None:
+    """The picture of the project at final second t, without overlays: a frame of the clip there, with bars when its file has
+    another shape."""
+    here = seq.at(t)
+    if here is None:
+        return None
+    m, main = seq.media[here[0].file], seq.media[cs.MAIN]
+    img = None if m.missing else grab(m.path, m.frame_at(here[1]), 1 / float(m.fps))
+    return img and fitted(img, m, main)
+
+
+def fitted(img: Image.Image, m: Media, main: Media) -> Image.Image:
+    w, h, x, y = fit_box(m, main)
+    if (w, h) == (main.width, main.height):
+        return img
+    out = Image.new("RGB", (main.width, main.height))
+    out.paste(img.resize((w, h), Image.BILINEAR), (x, y))
+    return out
+
+
+def active(fx: dict, t: float, seq: Sequence) -> bool:
+    k = round(t * float(seq.fps))
+    return effect_problem(fx) is None and any(a <= k < b for a, b in cs.visible(fx, seq))
 
 
 def _blur(plane: Image.Image, radius: float) -> Image.Image:
@@ -38,8 +60,8 @@ def _blur(plane: Image.Image, radius: float) -> Image.Image:
 
 
 class Still:
-    def __init__(self, frame: Image.Image, seconds: float, video_width: int, total: float):
-        self.frame, self.seconds, self.video_width, self.total = frame, seconds, video_width, total
+    def __init__(self, frame: Image.Image, seconds: float, video_width: int, seq: Sequence):
+        self.frame, self.seconds, self.video_width, self.seq = frame, seconds, video_width, seq
         self._base = None
         self._pictures = {}              # look -> picture at screen size
 
@@ -49,7 +71,7 @@ class Still:
             self._base, self._pictures = self.frame.resize(size, Image.BILINEAR), {}
         img, k = self._base.copy(), size[0] / self.video_width
         for fx in effects:
-            if not active(fx, self.seconds, self.total):
+            if not active(fx, self.seconds, self.seq):
                 continue
             box = effect_size(fx)
             if box is None:

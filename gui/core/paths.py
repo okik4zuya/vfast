@@ -38,5 +38,10 @@ def mpv_script_path() -> str:
     return os.path.join(base, "assets", "mpv", "vfast_ranges.lua")
 
 
+def mpv_clips_script_path() -> str:
+    """The script of vfast Editor's player (speed per clip, clock on final time)."""
+    return os.path.join(os.path.dirname(mpv_script_path()), "vfast_clips.lua")
+
+
 def rnnoise_model_path() -> str:
     return os.path.join(get_bin_dir(), "models", "rnnoise-general.rnnn")

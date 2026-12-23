@@ -1,43 +1,26 @@
-"""vfast Editor's render: two steps, one video encode. No tkinter.
+"""What every render of vfast Editor needs, whatever the edit looks like: reading a video (`probe`), the sound of the
+result (original sound silent under the cues, voice) and `Render`, which runs ffmpeg with progress, Stop and a log.
+The render itself is core/clip_render.py. No tkinter.
 
-    1 Picture  <base>.edit/picture-<sig>.mp4   cut + speed-up + overlays in ONE ffmpeg graph; the original sound (cut the
-                                               same way) as FLAC, so it is encoded to AAC only once, in step 2
-    2 Voice    <base>.edit/voice-<sig>.flac    the cues on output time, then original sound (silent under the cues unless
-               -> the output                   "keep") + voice -> AAC; the video stream is copied
-
-`sig` covers everything that changes the picture. Same sig = step 1 is skipped: changed narration never encodes the
-video again. An edit without cuts, speed-ups and overlays needs no step 1 at all (the source's own video is copied).
 Files are written as `.part` and renamed when complete, so a stopped render never leaves one that looks finished.
-
-Frames, not seconds: the source is first brought to a constant frame rate, `select` picks the frames TimeMap counted
-and they are numbered anew. (cut.build_filter is not used: each of its segments may be a frame longer or shorter than
-computed, which adds up over many cuts.)
 """
-import hashlib
 import json
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 from dataclasses import dataclass
 from fractions import Fraction
 
 from core import editspec
 from core import voiceover as vo
-from core.cut import atempo_chain
-from core.overlay import build_filter
-from core.overlay_assets import picture_effect
 from core.paths import ffmpeg_path, ffprobe_path
 from core.render import SPEED_TIERS
-from core.timemap import TimeMap, frame_rate
+from core.timemap import frame_rate
 
 _FLAGS = (subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS) if sys.platform == "win32" else 0
-PIPELINE_VERSION = 1
 QUALITY = {"full": SPEED_TIERS["balanced"], "draft": ("ultrafast", 28)}
 DRAFT_HEIGHT = 480
-CACHE_PREFIX = {"full": "picture", "draft": "draft"}
 RAMP = 0.02               # s: fade of the original sound at a cue's edges (inside the cue; no click)
 COPY_CODECS = ("h264", "hevc")
 COPY_EXTS = (".mp4", ".m4v", ".mov", ".mkv")
@@ -107,7 +90,7 @@ def probe(path: str) -> Source:
                   "mono" if (a or {}).get("channels") == 1 else "stereo", rotation if rotation % 90 == 0 else 0)
 
 
-# ---- step 1: the picture ---------------------------------------------------------------------------------------
+# ---- the sound ------------------------------------------------------------------------------------------------
 def piecewise(var: str, points: list[tuple[str, str]], first: str) -> str:
     """ffmpeg expression: `first` before the first point, then the value of the last (limit, value) with var >= limit.
     A balanced tree: hundreds of points cost ~10 comparisons per frame and never reach the parser's depth limit."""
@@ -121,93 +104,6 @@ def piecewise(var: str, points: list[tuple[str, str]], first: str) -> str:
     return tree(0, len(points))
 
 
-def select_expr(tmap: TimeMap) -> str:
-    f = f"{tmap.factor:.6g}"
-    points, pos = [], 0
-    for p in tmap.pieces:
-        if p.a > pos:
-            points.append((str(pos), "0"))
-        m = f"(n-{p.a})"
-        points.append((str(p.a), f"lt(ceil({m}/{f}-1e-9),ceil(({m}+1)/{f}-1e-9))" if p.fast else "1"))
-        pos = p.b
-    points.append((str(pos), "0"))
-    return piecewise("n", points, "0")
-
-
-def video_graph(tmap: TimeMap) -> str:
-    """[0:v] -> [cut]: exactly tmap.output_frames frames, whatever the source's time stamps are."""
-    last = tmap.pieces[-1].b
-    base = f"[0:v]fps={tmap.fps}:start_time=0,tpad=stop=-1:stop_mode=clone,trim=end_frame={last}"
-    pick = "" if tmap.unchanged else f",select='{select_expr(tmap)}'"
-    return f"{base}{pick},setpts=N/({tmap.fps})/TB[cut]"
-
-
-def audio_graph(tmap: TimeMap, src: Source, fast_audio: str) -> str:
-    """[0:a] -> [outa]: every piece cut and padded to the samples its frames last."""
-    fps, rate = tmap.fps, src.rate
-    fmt = f"aformat=sample_fmts=s16:sample_rates={rate}:channel_layouts={src.layout}"
-    heard = [k for k, p in enumerate(tmap.pieces) if not p.fast or fast_audio == "keep"]
-    parts = []
-    if heard:
-        split = f",asplit={len(heard)}" if len(heard) > 1 else ""
-        parts.append(f"[0:a]aresample={rate}:async=1:first_pts=0,{fmt}{split}" + "".join(f"[a{k}]" for k in heard))
-    for k, p in enumerate(tmap.pieces):
-        n = round((p.out + p.n) / fps * rate) - round(p.out / fps * rate)
-        if k not in heard:
-            parts.append(f"anullsrc=r={rate}:cl={src.layout},{fmt},atrim=end_sample={n}[p{k}]")
-            continue
-        tempo = f"{atempo_chain(tmap.factor)}," if p.fast else ""
-        parts.append(f"[a{k}]atrim=start_sample={round(p.a / fps * rate)}:end_sample={round(p.b / fps * rate)},"
-                     f"asetpts=PTS-STARTPTS,{tempo}{fmt},apad=whole_len={n},atrim=end_sample={n}[p{k}]")
-    parts.append("".join(f"[p{k}]" for k in range(len(tmap.pieces))) + f"concat=n={len(tmap.pieces)}:v=0:a=1[outa]")
-    return ";\n".join(parts)
-
-
-@dataclass
-class Picture:
-    graph: str
-    folder: str                  # ffmpeg runs here: the overlay pictures are read by bare name
-    sig: str
-    quality: str
-
-
-def prepare_picture(spec: dict, src: Source, tmap: TimeMap, quality: str, folder: str) -> Picture:
-    """The step-1 graph; overlay pictures are written into `folder`."""
-    effects = []
-    half = 0.5 / float(tmap.fps)           # frames whose number is in [start, end), also after rounding
-    for fx in editspec.overlay_out(spec, tmap):
-        ready = picture_effect(dict(fx, start=fx["start"] - half, end=fx["end"] - half), folder)
-        if ready:
-            if ready.get("path"):
-                ready["path"] = os.path.basename(ready["path"])
-            effects.append(ready)
-    parts = [video_graph(tmap)]
-    label = "cut"
-    if effects:
-        parts.append(build_filter(effects, False, input_label="cut", output_label="over", prefix="o",
-                                  movie_images=True)[0])
-        label = "over"
-    height = min(src.height, DRAFT_HEIGHT) if quality == "draft" else src.height
-    size = "" if (src.width % 2 == 0 and src.height % 2 == 0 and height == src.height) else f"scale=-2:{height // 2 * 2},"
-    parts.append(f"[{label}]{size}format=yuv420p[outv]")
-    if src.has_audio:
-        parts.append(audio_graph(tmap, src, spec["fast_audio"]))
-    graph = ";\n".join(parts)
-    st = os.stat(src.path)
-    key = json.dumps([PIPELINE_VERSION, quality, QUALITY[quality], graph, st.st_size, st.st_mtime])
-    return Picture(graph, folder, hashlib.sha256(key.encode("utf-8")).hexdigest()[:16], quality)
-
-
-def needs_picture(spec: dict, src: Source, tmap: TimeMap, quality: str) -> bool:
-    return not (quality == "full" and tmap.unchanged and not editspec.overlay_out(spec, tmap)
-                and src.codec in COPY_CODECS and os.path.splitext(src.path)[1].lower() in COPY_EXTS)
-
-
-def picture_file(video: str, sig: str, quality: str) -> str:
-    return os.path.join(editspec.work_dir(video), f"{CACHE_PREFIX[quality]}-{sig}.mp4")
-
-
-# ---- step 2: the sound ------------------------------------------------------------------------------------------
 def cue_spans(placements: list, total: float) -> list[tuple[float, float]]:
     """Output seconds in which a cue sounds, joined where they touch."""
     out: list[list[float]] = []
@@ -318,80 +214,7 @@ class Render:
         return res
 
     def _run(self, res: Result):
-        src = probe(self.video)
-        tmap = editspec.time_map(self.spec, src.fps, src.duration)
-        if not tmap.pieces:
-            raise RenderError("everything is removed: there is nothing to render")
-        if needs_picture(self.spec, src, tmap, self.quality):
-            picture = self._picture(src, tmap, res)
-        else:
-            picture, res.picture = self.video, "copied"
-        self.on_progress("picture", 1.0)
-        self._sound(src, tmap, picture, res)
-        self.on_progress("voice", 1.0)
-
-    def _picture(self, src: Source, tmap: TimeMap, res: Result) -> str:
-        tmp = tempfile.mkdtemp(prefix="vfast-editor-render-")
-        try:
-            pic = prepare_picture(self.spec, src, tmap, self.quality, tmp)
-            out = picture_file(self.video, pic.sig, self.quality)
-            if os.path.isfile(out) and abs(vo.audio_duration(out) - tmap.output_length) < 0.5:
-                res.picture = "reused"
-                return out
-            part = out + ".part"
-            with open(os.path.join(tmp, "graph.txt"), "w", encoding="utf-8") as f:
-                f.write(pic.graph)
-            preset, crf = QUALITY[self.quality]
-            cmd = ["-i", os.path.abspath(self.video), "-/filter_complex", "graph.txt", "-map", "[outv]"]
-            cmd += ["-map", "[outa]", "-c:a", "flac"] if src.has_audio else []
-            cmd += ["-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-f", "mp4", os.path.abspath(part)]
-            self._ffmpeg(cmd, "picture", tmap.output_length, part, tmp)
-            os.replace(part, out)
-            res.picture = "made"
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-        self._keep_only(CACHE_PREFIX[self.quality] + "-", out)
-        return out
-
-    def _sound(self, src: Source, tmap: TimeMap, picture: str, res: Result):
-        total, home = tmap.output_length, editspec.voice_home(self.video)
-        plan = vo.mix_plan(editspec.voice_out(self.spec, tmap), home, total)
-        res.skipped = tuple(vo.skipped_lines(plan))
-        voice = None
-        if plan.placements:
-            sig = hashlib.sha256(f"{vo.preview_signature(plan.placements, total)}|{src.rate}".encode()).hexdigest()[:16]
-            voice = os.path.join(editspec.work_dir(self.video), f"voice-{sig}.flac")
-            if not os.path.isfile(voice):
-                part = voice + ".part"
-                try:
-                    vo.build_timeline_audio(plan.placements, total, part, src.rate, progress=lambda k, n: self._check())
-                    self._check()
-                    os.replace(part, voice)
-                finally:
-                    _remove(part)
-            self._keep_only("voice-", voice)
-        self.on_progress("voice", 0.1)
-        spans = cue_spans(plan.placements, total) if self.spec["original"] != "keep" else []
-        graph = sound_graph(total, src.rate, src.has_audio, voice is not None, spans)
-        part = self.output + ".part"
-        cmd = ["-i", os.path.abspath(picture)] + (["-i", os.path.abspath(voice)] if voice else [])
-        tmp = tempfile.mkdtemp(prefix="vfast-editor-render-")
-        try:
-            if graph:
-                with open(os.path.join(tmp, "graph.txt"), "w", encoding="utf-8") as f:
-                    f.write(graph)
-                cmd += ["-/filter_complex", "graph.txt"]
-            cmd += ["-map", "0:v:0", "-c:v", "copy"]
-            cmd += ["-map", "[out]", "-c:a", "aac", "-b:a", "192k"] if graph else []
-            cmd += ["-movflags", "+faststart", "-f", "mp4", os.path.abspath(part)]
-            self._ffmpeg(cmd, "voice", total, part, tmp, 0.1)
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-        try:
-            os.replace(part, self.output)
-        except OSError as exc:
-            _remove(part)
-            raise RenderError(f"cannot write {os.path.basename(self.output)}: is it open in a player?") from exc
+        raise NotImplementedError
 
     def _keep_only(self, prefix: str, keep: str):
         folder = os.path.dirname(keep)

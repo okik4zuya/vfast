@@ -122,7 +122,7 @@ class Cue(VoiceWindow):
         self.ws.show_render()
         self.press("Start")
         self.assertFalse(self.ws.job.running)
-        self.m.add("remove", 50)                                            # another page: it goes on, Stop is in the header
+        self.m.add("overlay", 50)                                           # another page: it goes on, Stop is in the header
         self.until(lambda: self.ws.rec.seconds > 2.0)
         self.assertTrue(self.ws.rec_button.winfo_ismapped())
         self.ws.rec_button.invoke()
@@ -202,16 +202,24 @@ class Cue(VoiceWindow):
         self.assertEqual(self.m.warnings, [])
 
     def test_play_uses_the_clip_and_the_right_moment(self):
-        r = self.m.add("remove", 10)
-        self.m.set_span("remove", r, 10, 20)
-        a = self.add(15, "halo")
+        self.m.trim("v1", "in", 5)                                          # final 10 = the file's 15
+        a = self.add(10, "halo")
         self.put_take(a, "t1", 1.0)
         with mock.patch.object(self.ws.cue_player, "play") as play:
             self.press("▶ Play")
             self.m.change(original="keep")
             self.press("▶ Play")
         path = vr.take_path(self.m.home, "c1-t1.flac")
-        self.assertEqual([c[0] for c in play.call_args_list], [(a, path, 20.0, True), (a, path, 20.0, False)])
+        self.assertEqual([(c[0][0], c[0][1], c[0][3]) for c in play.call_args_list], [(a, path, True), (a, path, False)])
+        self.assertAlmostEqual(play.call_args_list[0][0][2], 10.0, delta=0.01)
+        self.m.split(5)
+        self.m.trim("v2", "in", 25)                                         # its moment is trimmed away
+        self.m.select("voice", a)
+        self.pump()
+        with mock.patch.object(self.ws.cue_player, "play") as play:
+            self.press("▶ Play")
+        self.assertFalse(play.called)
+        self.assertIn("no place in the video", self.said())
 
 
 class Sources(VoiceWindow):

@@ -1,5 +1,6 @@
-"""vfast Editor's render with REAL ffmpeg (core/edit_render.py). Every source frame carries its own number (16 black /
-white bars), so a rendered file tells which source frame stands at which output frame. No tkinter."""
+"""Edits of version 1 through the render of today, with REAL ffmpeg: converted (core/clipspec.py), rendered (core/clip_render.py)
+and compared with what version 1 meant (core/timemap.py). Every source frame carries its own number (16 black / white bars),
+so a rendered file tells which source frame stands at which output frame. No tkinter."""
 import array
 import os
 import random
@@ -12,7 +13,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from core import edit_render as er, editspec as es, vo_record as vr, voiceover as vo  # noqa: E402
+from core import clip_render as cr, clipspec as cs, edit_render as er, editspec as es, vo_record as vr, voiceover as vo  # noqa: E402
 from core.media import format_duration as fd  # noqa: E402
 from core.paths import ffmpeg_path  # noqa: E402
 
@@ -71,6 +72,14 @@ def edit(**kw):
     return dict(es.default_edit(), **kw)
 
 
+def renderer(path, spec, **kw):
+    return cr.ClipRender(path, cs.convert(spec, cr.probe_media(path))[0], **kw)
+
+
+def clips(path, quality="full"):
+    return sorted(n for n in os.listdir(cr.clips_dir(path)) if n.startswith(quality + "-"))
+
+
 @unittest.skipUnless(os.path.exists(ffmpeg_path()), "bundled ffmpeg missing")
 class Base(unittest.TestCase):
     SECONDS = 40
@@ -90,7 +99,7 @@ class Base(unittest.TestCase):
         shutil.rmtree(es.work_dir(self.src), ignore_errors=True)
 
     def render(self, spec, quality="full", **kw):
-        r = er.Render(self.src, spec, quality=quality, **kw)
+        r = renderer(self.src, spec, quality=quality, **kw)
         res = r.run()
         self.assertEqual(res.error, "")
         return res
@@ -179,14 +188,17 @@ class Picture(Base):
         res = self.render(spec, "draft")
         self.assertTrue(res.output.endswith("_edit_draft.mp4"))
         self.assertEqual((er.probe(res.output).width, er.probe(res.output).height), (320, 180))     # never scaled up
-        names = sorted(n.split("-")[0] for n in os.listdir(es.work_dir(self.src)) if n.endswith(".mp4"))
-        self.assertEqual(names, ["draft", "picture"])
+        self.assertEqual((len(clips(self.src)), len(clips(self.src, "draft"))), (2, 2))
         self.assertEqual(self.render(spec).picture, "reused")
 
-    def test_only_the_newest_picture_is_kept(self):
+    def test_only_what_the_edit_uses_is_kept(self):
         self.render(edit(remove=rng("remove", (5, 39))))
+        first = clips(self.src)
+        old = os.path.join(es.work_dir(self.src), "picture-0123456789abcdef.mp4")          # left by version 1
+        open(old, "w").close()
         self.render(edit(remove=rng("remove", (6, 39))))
-        self.assertEqual(sum(n.startswith("picture-") for n in os.listdir(es.work_dir(self.src))), 1)
+        self.assertEqual((len(clips(self.src)), len(set(first) & set(clips(self.src)))), (2, 1))       # the last second is the same
+        self.assertFalse(os.path.exists(old))
 
 
 class Sound(Base):
@@ -228,15 +240,13 @@ class Sound(Base):
                                                              "start": fd(1), "end": fd(3)}])
         self.add_cue(spec, "c1", 2, 1)
         first = self.render(spec)
-        name = next(n for n in os.listdir(es.work_dir(self.src)) if n.startswith("picture-"))
-        path = os.path.join(es.work_dir(self.src), name)
-        stamp = os.stat(path).st_mtime_ns
+        made = {n: os.stat(os.path.join(cr.clips_dir(self.src), n)).st_mtime_ns for n in clips(self.src)}
         hashed = ff("-i", first.output, "-map", "0:v", "-c", "copy", "-f", "md5", "-")
         self.add_cue(spec, "c2", 32, 1)
         spec["original"] = "keep"
         second = self.render(spec)
         self.assertEqual((first.picture, second.picture), ("made", "reused"))
-        self.assertEqual(os.stat(path).st_mtime_ns, stamp)
+        self.assertEqual({n: os.stat(os.path.join(cr.clips_dir(self.src), n)).st_mtime_ns for n in clips(self.src)}, made)
         self.assertEqual(ff("-i", second.output, "-map", "0:v", "-c", "copy", "-f", "md5", "-"), hashed)
         spec["overlay"][0]["text"] = "b"
         self.assertEqual(self.render(spec).picture, "made")
@@ -260,7 +270,7 @@ class Trouble(Base):
     def test_stop_leaves_nothing_half_done(self):
         spec = edit(fast=rng("fast", (1, 2)))
         seen = threading.Event()
-        r = er.Render(self.src, spec, on_progress=lambda s, f: f > 0 and seen.set())
+        r = renderer(self.src, spec, on_progress=lambda s, f: f > 0 and seen.set())
         if os.path.exists(r.output):
             os.remove(r.output)
         box = []
@@ -271,20 +281,20 @@ class Trouble(Base):
         t.join(10)
         self.assertTrue(box and box[0].stopped and not box[0].ok)
         self.assertFalse(os.path.exists(r.output))
-        self.assertEqual([n for n in os.listdir(es.work_dir(self.src)) if n != "render.log"], [])
+        self.assertEqual([n for _, _, names in os.walk(es.work_dir(self.src)) for n in names if n.endswith(".part") or n.startswith("voice-")], [])
 
     def test_errors_are_said(self):
-        res = er.Render(self.src, edit(remove=rng("remove", (0, 200)))).run()
+        res = renderer(self.src, edit(remove=rng("remove", (0, 200)))).run()
         self.assertIn("everything is removed", res.error)
-        res = er.Render(self.src, edit(), output=self.src).run()
-        self.assertIn("source video", res.error)
+        res = renderer(self.src, edit(), output=self.src).run()
+        self.assertIn("must not be", res.error)
         with open(er.default_output(self.src), "wb") as f:         # open in a player that locks it
             import msvcrt
             f.write(b"x")
             f.flush()
             f.seek(0)
             msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-            res = er.Render(self.src, edit(remove=rng("remove", (3, 39)))).run()
+            res = renderer(self.src, edit(remove=rng("remove", (3, 39)))).run()
             f.seek(0)
             msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
         self.assertIn("open in a player", res.error)
@@ -295,7 +305,7 @@ class Trouble(Base):
         vfr = os.path.join(self.tmp.name, "vfr.mkv")           # drops 2 of 3 frames in the middle, 1 ms time stamps
         ff("-i", quiet, "-vf", "select='if(between(n,60,120),not(mod(n,3)),1)'", "-fps_mode", "vfr", "-c:v", "libx264", "-preset", "ultrafast", vfr)
         for path in (quiet, vfr):
-            res = er.Render(path, edit(remove=rng("remove", (1, 2)), fast=rng("fast", (3, 4)))).run()
+            res = renderer(path, edit(remove=rng("remove", (1, 2)), fast=rng("fast", (3, 4)))).run()
             self.assertEqual(res.error, "")
             nums = frame_numbers(res.output)
             self.assertEqual(len(nums), 30 + 30 + 10 + 60)
@@ -305,7 +315,7 @@ class Trouble(Base):
         ff("-display_rotation", "90", "-i", quiet, "-c", "copy", turned)
         s = er.probe(turned)
         self.assertEqual((s.width, s.height, s.rotation), (180, 320, 270))
-        res = er.Render(turned, edit(remove=rng("remove", (1, 5)))).run()
+        res = renderer(turned, edit(remove=rng("remove", (1, 5)))).run()
         self.assertEqual((res.error, er.probe(res.output).width, er.probe(res.output).height), ("", 180, 320))
 
 

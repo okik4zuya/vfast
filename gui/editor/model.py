@@ -1,4 +1,6 @@
-"""The edit that is open: spec + undo + selection + what follows from them (time map, warnings). No tkinter.
+"""The edit that is open: spec + undo + selection + what follows from them (row of clips, warnings). No tkinter.
+
+All times here are FINAL seconds (core/sequence.py), except where a name says file time.
 
 Every change goes through `change()`: it is saved (SpecSession, ~0.5 s later), becomes an undo step and `on_change` is
 called; the window redraws from the model, never the other way round. Blocks are addressed as (track, id)."""
@@ -6,16 +8,19 @@ import copy
 import os
 import uuid
 
-from core import editspec as es
+from core import clipedit as ce
+from core import clipspec as cs
+from core import editspec as v1
 from core import vo_record as vr
 from core import voiceover as vo
-from core.edit_render import Source
-from core.sidecar import fingerprint, sidecar_path
-from core.timemap import TimeMap
+from core.clip_render import load_media, probe_media
+from core.edit_render import RenderError
+from core.sequence import Media, Sequence
+from core.sidecar import fingerprint, read_file, sidecar_path
 from editor import geometry
 from editor.undo import History
 
-TRACKS = ("remove", "fast", "overlay", "voice")
+TRACKS = ("clips", "overlay", "voice")
 NEW_LENGTH = 5.0          # s of a new block
 DEFAULTS = {"text": {"text": "Text", "color": "white", "bg": "black@0.6"},
             "blur": {"strength": 20}, "image": {}}
@@ -35,6 +40,17 @@ def can_write(folder: str) -> bool:
     return True
 
 
+def open_media(path: str) -> dict[str, Media]:
+    """Reads the video and the other files its saved edit uses (slow: call it in a thread). RenderError = no video."""
+    main, saved = probe_media(path), sidecar_path(path, cs.EDIT)
+    spec = read_file(saved, cs.EDIT)[0] if os.path.isfile(saved) else None
+    return load_media(path, spec, main) if spec else {cs.MAIN: main}
+
+
+def _s(n: int, what: str) -> str:
+    return f"{n} {what}{'s' if n != 1 else ''}"
+
+
 class EditModel:
     def __init__(self, schedule, cancel, on_change=lambda: None, on_select=lambda: None, on_saved=lambda: None):
         def then_tell(ms, write):
@@ -43,15 +59,18 @@ class EditModel:
                 self.on_saved()
             return schedule(ms, run)
 
-        self.session = es.EditSession(then_tell, cancel)
+        self.session = cs.EditSession(then_tell, cancel, lambda: self.media[cs.MAIN])
         self.on_change, self.on_select, self.on_saved = on_change, on_select, on_saved
         self.notices: list[str] = []          # what went wrong while the saved edit was read
         self.history = History()
-        self.source: Source | None = None
+        self.media: dict[str, Media] = {}     # file id -> what is known of it; ids of files no longer used stay (undo)
+        self._stamps: dict[str, dict] = {}    # file id -> fingerprint of the file as it is now
+        self.source: Media | None = None      # the opened video
         self.selected: tuple[str, str] | None = None
         self.writable = True
-        self.tmap = TimeMap([], 30, 0.0)
-        self.warnings: list[es.Warn] = []
+        self.seq = Sequence([], 30)
+        self.warnings: list[v1.Warn] = []
+        self._names: dict[tuple[str, str], str] = {}
         self.home = ""
         self.rate = vo.DEFAULT_RATE           # words/s of the voice in use, learned from its recordings / clips
         self.leftovers: list[tuple[str, str, str]] = []     # (cue id, take id, raw file) of interrupted recordings
@@ -67,15 +86,23 @@ class EditModel:
 
     @property
     def total(self) -> float:
-        return self.source.duration if self.source else 0.0
+        """Length of the finished video."""
+        return self.seq.length
 
-    def open(self, src: Source) -> None:
+    @property
+    def frame(self) -> float:
+        return 1 / float(self.seq.fps)
+
+    def open(self, media: dict[str, Media]) -> None:
+        """`media`: from open_media()."""
+        src = media[cs.MAIN]
         self.session.switch_video(None)          # also when it is the same file: read it from the disk again
-        saved = sidecar_path(src.path, es.EDIT)
+        self.media, self._stamps = dict(media), {}
+        saved = sidecar_path(src.path, cs.EDIT)
         there = os.path.exists(saved)
         self.session.switch_video(src.path)
         self.notices = self._read_problems(saved, there)
-        self.source, self.home, self.selected = src, es.voice_home(src.path), None
+        self.source, self.home, self.selected = src, cs.voice_home(src.path), None
         self.writable = can_write(os.path.dirname(os.path.abspath(src.path)))
         fp = fingerprint(src.path, src.duration, src.width, src.height)
         if fp:
@@ -90,9 +117,13 @@ class EditModel:
         """The session's own messages are Indonesian and meant for the panels of vfast."""
         if there and not os.path.exists(saved):
             return [f"The saved edit could not be read, so this one starts empty. The old file was kept as {os.path.basename(saved)}.bak."]
-        n = len(self.session.warnings)
-        return [f"{n} part{'s' if n > 1 else ''} of the saved edit could not be used and "
-                f"{'were' if n > 1 else 'was'} left out."] if n else []
+        out, n = [], 0
+        for text in self.session.warnings:
+            if text.endswith(".") and text[0].isupper():       # from converting an old edit: written for the user
+                out.append(text)
+            else:
+                n += 1
+        return out + ([f"{_s(n, 'part')} of the saved edit could not be used and {'were' if n > 1 else 'was'} left out."] if n else [])
 
     # ---- saving -------------------------------------------------------------------------------------------
     @property
@@ -115,12 +146,32 @@ class EditModel:
         self.source, self.selected = None, None
 
     def _state(self) -> dict:
-        return {k: self.spec[k] for k in es.EDITABLE}
+        return {k: self.spec[k] for k in cs.EDITABLE}
+
+    def _know_files(self) -> None:
+        """The table of files after a change of `files` (undo can bring one back, or give its id to another file)."""
+        for row in self.spec["files"]:
+            path, m = cs.real_path(self.video, row), self.media.get(row["id"])
+            if m is None or os.path.normcase(os.path.abspath(m.path)) != os.path.normcase(path):
+                try:
+                    m = probe_media(path)
+                except RenderError:
+                    m = cs.missing_media(path, row["source"], self.source.fps)
+                self.media[row["id"]] = m
+                self._stamps.pop(row["id"], None)
+            if row["id"] != cs.MAIN and row["id"] not in self._stamps and not m.missing:
+                self._stamps[row["id"]] = fingerprint(m.path, m.duration, m.width, m.height)
 
     def _derive(self) -> None:
-        self.tmap = es.time_map(self.spec, self.source.fps, self.total) if self.source else TimeMap([], 30, 0.0)
-        self.warnings = es.warnings_of(self.spec, self.tmap, self.home, self.session.current) if self.source else []
-        self.warnings += [es.Warn("leftover", "voice", cid, f"A recording of {self.name('voice', cid)} was interrupted.",
+        if self.source is None:
+            self.seq, self.warnings, self._names = Sequence([], 30), [], {}
+        else:
+            self._know_files()
+            self.seq = cs.sequence_of(self.spec, self.media)
+            self._names = cs.names(self.spec, self.seq)
+            now = {k: v for k, v in {**self._stamps, cs.MAIN: self.session.current}.items() if v}
+            self.warnings = cs.warnings_of(self.spec, self.seq, self.home, now)
+        self.warnings += [v1.Warn("leftover", "voice", cid, f"A recording of {self.name('voice', cid)} was interrupted.",
                                   "Recover", (tid, raw)) for cid, tid, raw in self.leftovers if self.row("voice", cid)]
         self.rate = vo.get_rate(*vo.rate_key(self.spec["voice"]))
         if self.selected and self.row(*self.selected) is None:
@@ -136,6 +187,12 @@ class EditModel:
         self.history.push(self._state(), tag)
         self._derive()
         self.on_change()
+
+    def _take(self, res: ce.Change, tag: str = "") -> bool:
+        """The spec of a clipedit function becomes the edit. False = it changed nothing."""
+        if res.changed:
+            self.change(tag, **{k: res.spec[k] for k in cs.EDITABLE})
+        return res.changed
 
     def _travel(self, state: dict | None) -> bool:
         if state is None:
@@ -163,13 +220,15 @@ class EditModel:
 
     # ---- blocks -------------------------------------------------------------------------------------------
     def rows(self, track: str) -> list[dict]:
+        if track == "clips":
+            return cs.clip_rows(self.spec, self.source) if self.source else []
         return self.spec["voice"]["cues"] if track == "voice" else self.spec[track]
 
     def row(self, track: str, row_id: str) -> dict | None:
         return next((r for r in self.rows(track) if r["id"] == row_id), None)
 
     def name(self, track: str, row_id: str) -> str:
-        return es.block_name(self.spec, track, row_id)
+        return self._names.get((track, row_id), "")
 
     def select(self, track: str | None, row_id: str = "") -> None:
         new = (track, row_id) if track and self.row(track, row_id) else None
@@ -202,29 +261,22 @@ class EditModel:
         self.change(tag, voice=dict(self.spec["voice"], **fields))
 
     def add(self, track: str, t: float, kind: str = "blur", **fields) -> str | None:
-        """A new block at source time t, selected. None = no room there."""
+        """A new overlay or cue at t, selected. None = no room there."""
         t = min(max(t, 0.0), self.total)
         if track == "voice":
-            if t >= self.total:
-                return None
-            try:
-                cues, cid = vo.add_cue_at(self.rows("voice"), t)
-            except ValueError:
-                return None
-            self._put("voice", cues)
+            res, new = ce.add_cue(self.spec, self.seq, t)
         else:
             end = min(t + NEW_LENGTH, self.total)
-            if end - t < es.MIN_LENGTH:
+            if end - t < v1.MIN_LENGTH:
                 return None
-            cid = es.next_id(self.rows(track), track)
-            row = {"id": cid, "start": vo.fmt_time(t), "end": vo.fmt_time(end)}
-            if track == "overlay":
-                size = {"size": max(self.source.height // 15 // 2 * 2, 12)} if kind == "text" else {}
-                row = {"id": cid, "type": kind, **size, **DEFAULTS[kind], **row, **fields}
-                row.update(geometry.first_place(row, self.source.width, self.source.height))
-            self._put(track, [*self.rows(track), row])
-        self.select(track, cid)
-        return cid
+            size = {"size": max(self.source.height // 15 // 2 * 2, 12)} if kind == "text" else {}
+            look = {"type": kind, **size, **DEFAULTS[kind], **fields}
+            look.update(geometry.first_place(look, self.source.width, self.source.height))
+            res, new = ce.add_overlay(self.spec, self.seq, look, t, end)
+        if not self._take(res):
+            return None
+        self.select(track, new)
+        return new
 
     def place(self, row_id: str, tag: str = "", **box) -> None:
         """New x / y / w / h of an overlay (video pixels), kept inside the video."""
@@ -232,35 +284,86 @@ class EditModel:
         if fx is not None:
             self.update_row("overlay", row_id, tag, **geometry.keep_inside(fx, box, self.source.width, self.source.height))
 
-    def delete(self, track: str, row_id: str) -> None:
-        """Files stay on disk (undo brings the block back with its takes)."""
-        self._put(track, [r for r in self.rows(track) if r["id"] != row_id])
+    def delete(self, track: str, row_id: str) -> str:
+        """Files stay on disk (undo brings the block back with its takes). -> what else happened, to be told."""
+        if track != "clips":
+            self._put(track, [r for r in self.rows(track) if r["id"] != row_id])
+            return ""
+        res = ce.delete(self.spec, self.seq, [row_id])
+        self._take(res)
+        said = ([f"{_s(res.overlays, 'overlay')} went with the clip"] if res.overlays else []) + \
+            ([f"{_s(res.cues, 'cue')} lost {'its' if res.cues == 1 else 'their'} place"] if res.cues else [])
+        return ", ".join(said) + ". Ctrl+Z brings it back." if said else ""
+
+    def spans(self, track: str, row_id: str) -> list[tuple[float, float]]:
+        """Where a block is seen. An overlay can have a gap (a clip under it was pulled longer)."""
+        if track == "clips":
+            return [self.seq.seconds(self.seq[row_id])] if row_id in self.seq else []
+        if track == "voice":
+            cue = self.row(track, row_id)
+            if cue is None:
+                return []
+            t = cs.cue_place(cue, self.seq)
+            return [(t, t + v1.cue_seconds(cue, self.spec["voice"], self.home, self.rate)[0])]
+        fx = self.row(track, row_id)
+        return [(a * self.frame, b * self.frame) for a, b in cs.visible(fx, self.seq)] if fx else []
 
     def span(self, track: str, row_id: str) -> tuple[float, float] | None:
-        row = self.row(track, row_id)
-        return es.span_of(row, self.total) if row else None
+        """First moment and end."""
+        spans = self.spans(track, row_id)
+        return (spans[0][0], spans[-1][1]) if spans else None
 
-    def set_span(self, track: str, row_id: str, start: float, end: float | None) -> None:
+    def set_span(self, track: str, row_id: str, start: float, end: float | None = None) -> bool:
+        """Moves a cue, or gives an overlay a new start and end."""
         if track == "voice":
-            self.update_row(track, row_id, start=vo.fmt_time(min(max(start, 0.0), self.total)))
-            return
-        start = min(max(start, 0.0), max(self.total - es.MIN_LENGTH, 0.0))
-        end = min(max(end, start + es.MIN_LENGTH), self.total)
-        self.update_row(track, row_id, start=vo.fmt_time(start), end=vo.fmt_time(end))
+            return self._take(ce.place_cue(self.spec, self.seq, row_id, min(max(start, 0.0), self.total - self.frame)))
+        start = min(max(start, 0.0), max(self.total - v1.MIN_LENGTH, 0.0))
+        end = min(max(end, start + v1.MIN_LENGTH), self.total)
+        return self._take(ce.set_overlay_span(self.spec, self.seq, row_id, start, end))
 
     def mark(self, track: str, row_id: str, is_start: bool, t: float) -> bool:
-        """Start / End at the playhead. False = refused: the block would end before it starts."""
+        """Start / End at the playhead (a clip: trimmed there). False = refused."""
+        if track == "clips":
+            a, b = self.seq.seconds(self.seq[row_id])
+            clip = self.seq[row_id].clip
+            if not a + 1e-6 < t < b - 1e-6:
+                return False
+            return self.trim(row_id, "in" if is_start else "out", clip.start + (t - a) * clip.speed)
         if track == "voice":
-            if is_start and t < self.total:
-                self.set_span(track, row_id, t, None)
-                return True
-            return False
+            return is_start and t < self.total and (self.set_span(track, row_id, t) or True)
         span = self.span(track, row_id) or (0.0, self.total)
         s, e = (t, span[1]) if is_start else (span[0], t)
-        if e - s < es.MIN_LENGTH:
+        if e - s < v1.MIN_LENGTH:
             return False
         self.set_span(track, row_id, s, e)
         return True
+
+    # ---- clips ----------------------------------------------------------------------------------------------------
+    def split(self, t: float) -> bool:
+        """The part before t is selected, so Split at both ends of something and Delete takes it out. False = there is a border
+        already."""
+        res = ce.split(self.spec, self.seq, t)
+        if self._take(res):
+            self.select("clips", self.seq.items[self.seq.index(res.ids[0]) - 1].clip.id)
+        return res.changed
+
+    def trimmed(self, clip_id: str, edge: str, file_t: float) -> tuple[float, float]:
+        """(in, out) in file time that trim() would give."""
+        row = next(r for r in cs.clip_rows(ce.trim(self.spec, self.seq, clip_id, edge, file_t).spec, self.source) if r["id"] == clip_id)
+        return row["in"], row["out"]
+
+    def trim(self, clip_id: str, edge: str, file_t: float) -> bool:
+        """edge "in" | "out" to file time."""
+        return self._take(ce.trim(self.spec, self.seq, clip_id, edge, file_t))
+
+    def set_speed(self, clip_id: str, speed: float) -> None:
+        self._take(ce.set_speed(self.spec, self.seq, clip_id, speed), f"speed:{clip_id}")
+
+    def relink(self, file_id: str, m: Media) -> None:
+        """"Choose the file again", and "Keep the edit" for a file that changed."""
+        self.media[file_id] = m
+        self._stamps.pop(file_id, None)
+        self._take(ce.relink(self.spec, self.seq, file_id, m))
 
     # ---- cues -----------------------------------------------------------------------------------------------------
     def add_take(self, cue_id: str, take: dict) -> bool:
@@ -284,77 +387,62 @@ class EditModel:
         return vo.clip_state(cue, self.spec["voice"], self.home) if cue else "none"
 
     def cue_budget(self, cue_id: str) -> vo.Budget | None:
-        """How long it speaks and how long it may, both in the finished video."""
-        i = vo.cue_index(self.rows("voice"), cue_id)
-        if i is None or not self.tmap.pieces:
-            return None
-        length = self.tmap.output_length
-        return vo.cue_budget(es.voice_out(self.spec, self.tmap), i, self.home, length, self.rate)
+        """How long it speaks and how long it may."""
+        voice = cs.voice_out(self.spec, self.seq)
+        i = vo.cue_index(voice["cues"], cue_id)
+        return None if i is None or not self.seq.items else vo.cue_budget(voice, i, self.home, self.total, self.rate)
 
     def next_cue(self, cue_id: str) -> str | None:
-        """The cue that ends this one's time: the first that starts later in the finished video."""
-        def at(c):
-            s = vo.time_or_none(c.get("start", ""))
-            return None if s is None or s >= self.total else self.tmap.to_output(s)
+        """The cue that ends this one's time: the first that starts later."""
         cue = self.row("voice", cue_id)
-        start = at(cue) if cue else None
-        later = [(t, c["id"]) for c in self.rows("voice") if start is not None and (t := at(c)) is not None and t > start]
+        start = cs.cue_start(cue, self.seq) if cue else None
+        later = [(t, c["id"]) for c in self.rows("voice")
+                 if start is not None and (t := cs.cue_start(c, self.seq)) is not None and t > start]
         return min(later)[1] if later else None
 
     def silent_cues(self) -> list[str]:
         """Names of the cues that will not be heard because nothing was recorded / generated yet."""
-        return [self.name("voice", c["id"]) for c in self.rows("voice") if self.cue_state(c["id"]) == "none"]
+        return [self.name("voice", c["id"]) for c in self.rows("voice") if self.cue_state(c["id"]) == "none" and cs.cue_start(c, self.seq) is not None]
 
-    def _text_warning(self, cue_id: str) -> list[es.Warn]:
+    def _text_warning(self, cue_id: str) -> list[v1.Warn]:
         """An estimate, so it is only told on the cue's own page and never marks the block. Also for a voice that is longer than
-        the room while the next cue is still silent (core/editspec.py only compares voices that exist)."""
+        the room while the next cue is still silent (core/clipspec.py only compares voices that exist)."""
         b = self.cue_budget(cue_id)
         if b is None or b.status != "over" or any(w.kind in ("cue_overlap", "cue_long") and w.id == cue_id for w in self.warnings):
             return []
         other, to = self.next_cue(cue_id), None
         if other:
-            start = self.tmap.to_output(vo.time_or_none(self.row("voice", cue_id)["start"]))
-            to = es.after_speech(self.spec, self.tmap, start + b.seconds)
+            to = cs.after_speech(self.spec, self.seq, cs.cue_start(self.row("voice", cue_id), self.seq) + b.seconds)
         if b.measured:
-            return [es.Warn("cue_text", "voice", cue_id, f"This voice is {b.seconds - b.slot:.1f} s longer than there is room for.",
+            return [v1.Warn("cue_text", "voice", cue_id, f"This voice is {b.seconds - b.slot:.1f} s longer than there is room for.",
                             f"Move {self.name('voice', other)} later" if to is not None else "", (other, to))]
-        return [es.Warn("cue_text", "voice", cue_id,
+        return [v1.Warn("cue_text", "voice", cue_id,
                         f"This text needs about {b.seconds - b.slot:.1f} s more than there is: "
                         f"{b.over_words} word{'s' if b.over_words != 1 else ''} too many.",
                         f"Move {self.name('voice', other)} later" if to is not None else "", (other, to))]
 
     # ---- warnings --------------------------------------------------------------------------------------------
-    def warnings_for(self, track: str, row_id: str) -> list[es.Warn]:
+    def warnings_for(self, track: str, row_id: str) -> list[v1.Warn]:
         own = [w for w in self.warnings if (w.track, w.id) == (track, row_id)]
         return own + (self._text_warning(row_id) if track == "voice" and self.row(track, row_id) else [])
 
-    def fix_label(self, w: es.Warn) -> str:
+    def fix_label(self, w: v1.Warn) -> str:
         """Text of the button that solves it; "" = the user has to do it in the block itself."""
-        if w.fix:
-            return w.fix
-        if w.kind == "overlay_removed":
-            return "Move after it" if self._after(w) is not None else "Delete it"
-        return "Delete it" if w.kind in ("fast_removed", "bad_time", "cue_removed") else ""
+        return w.fix
 
-    def _after(self, w: es.Warn) -> float | None:
-        """Where an overlay that lies in a removed part would be seen again."""
-        span = self.span(w.track, w.id)
-        t = self.tmap.next_kept(span[0]) if span and self.tmap.pieces else None
-        return t if t is not None and self.total - t >= es.MIN_LENGTH else None
-
-    def fix(self, w: es.Warn) -> None:
-        if w.kind == "cue_removed" and w.value is not None:
-            self.set_span("voice", w.id, w.value, None)
+    def fix(self, w: v1.Warn, t: float = 0.0) -> None:
+        """`t`: the playhead. Choosing a file, recording and generating are done by the window."""
+        if w.kind in ("cue_lost", "cue_hidden"):
+            self.set_span("voice", w.id, t)
         elif w.kind in ("cue_overlap", "cue_long", "cue_text") and w.value[1] is not None:
-            self.set_span("voice", *w.value, None)
+            self.set_span("voice", *w.value)
         elif w.kind == "audio_missing" and self.spec["voice"]["engine"] == "recorded":
             self.drop_take(w.id, self.row("voice", w.id)["take"])
         elif w.kind in ("file_changed", "resolution_changed"):
-            self.accept_source()
-        elif w.kind == "overlay_removed" and (t := self._after(w)) is not None:
-            s, e = self.span(w.track, w.id)
-            self.set_span(w.track, w.id, t, t + e - s)
-        elif w.kind in ("overlay_removed", "fast_removed", "bad_time", "cue_removed"):
+            self.accept_source() if w.value == cs.MAIN else self.relink(w.value, self.media[w.value])
+        elif w.kind == "past_end":
+            self.trim(w.id, "out", w.value)
+        elif w.kind == "overlay_hidden":
             self.delete(w.track, w.id)
 
     def replace_image(self, row_id: str, path: str) -> None:

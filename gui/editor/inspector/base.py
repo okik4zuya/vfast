@@ -191,7 +191,7 @@ class BlockPage(Page):
         from core import voiceover as vo
         span = self.model.span(self.track, self.row_id)
         if span is None:
-            return str(self.data.get("start" if is_start else "end", ""))
+            return ""
         return vo.fmt_time(span[0 if is_start else 1])
 
     def _set_time(self, is_start: bool, text: str) -> str:
@@ -211,6 +211,9 @@ class BlockPage(Page):
             return
         super().sync()
         self.title.configure(text=self.model.name(self.track, self.row_id))
+        if self.track == "clips":
+            self.warnings.sync() if hasattr(self, "warnings") else None
+            return
         span = self.model.span(self.track, self.row_id)
         if getattr(self, "length", None) is not None and span:
             self.length.configure(text=f"{span[1] - span[0]:.1f} s")

@@ -272,18 +272,17 @@ class Content(Base):
             self.assertEqual([k for k, v in enumerate(level) if v > 200], list(range(a, b)))
 
     def test_same_as_version_1(self):
-        """A converted edit gives the frames, the length and the sound the old engine gave."""
+        """A converted edit gives the frames and the length version 1 meant, and its sound everywhere."""
         rows = lambda p, *t: [{"id": f"{p}{k}", "start": fd(a), "end": fd(b)} for k, (a, b) in enumerate(t, 1)]       # noqa: E731
         old = dict(v1.default_edit(), remove=rows("r", (2.02, 4.51), (11, 12.3)), fast=rows("f", (6, 9.01), (20, 28)), fast_audio="keep")
-        res = er.Render(self.src, old, output=self.path("old.mp4")).run()
-        self.assertEqual(res.error, "")
         spec, _ = cs.convert(old, self.main)
-        new = self.render(spec).output
-        self.assertEqual(numbers(new), numbers(res.output))
-        a, b = samples(res.output), samples(new)
-        self.assertLess(abs(len(a) - len(b)), 1100)
-        for t in range(1, len(a) // RATE):
-            self.assertAlmostEqual(max(map(abs, a[t * RATE:t * RATE + 2000])), max(map(abs, b[t * RATE:t * RATE + 2000])), delta=400)
+        out = self.render(spec).output
+        tmap = v1.time_map(old, self.main.fps, self.main.duration)
+        self.assertGreater(len(tmap.pieces), 5)
+        want = [p.a + (int(j * tmap.factor + 1e-9) if p.fast else j) for p in tmap.pieces for j in range(p.n)]
+        self.assertEqual(numbers(out), [max(n - 1, 0) for n in want])                      # the picture of this file starts a frame late
+        self.assertAlmostEqual(len(samples(out)) / RATE, tmap.output_length, delta=0.03)
+        self.assertGreater(min(max(map(abs, samples(out)[t * RATE:t * RATE + 2000])) for t in range(1, int(tmap.output_length))), 1000)
 
 
 class Sound(Base):

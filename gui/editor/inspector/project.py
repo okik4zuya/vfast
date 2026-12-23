@@ -14,15 +14,16 @@ class ProjectPage(Page):
     def build(self):
         self.length, self.picture = self.value("Length"), self.value("Video")
         self.setup = None
-        self.hint = self.text("Go to a moment, then add a block with the buttons above the timeline.")
+        self.hint = self.text("To take something out: Split (S) where it begins and where it ends, then Delete. Drag the edge of a clip "
+                              "to bring something back. Overlays and voice are added at the playhead.")
         self.warnings = Warnings(self, None)
 
     def sync(self):
         m = self.model
-        src, before, after = m.source, theme.clock(m.total), theme.clock(m.tmap.output_length)
-        self.length.configure(text=before if m.tmap.unchanged else f"{before}  →  {after}")
+        src, before, after = m.source, theme.clock(m.source.duration), theme.clock(m.total)
+        self.length.configure(text=before if before == after else f"{before}  →  {after}")
         self.picture.configure(text=f"{src.width} × {src.height}, {float(src.fps):.4g} fps")
-        cues, blocks = bool(m.rows("voice")), any(m.rows(t) for t in ("remove", "fast", "overlay", "voice"))
+        cues, blocks = bool(m.rows("voice")), len(m.seq.items) > 1 or any(m.rows(t) for t in ("overlay", "voice"))
         if cues and self.setup is None:
             self.heading("Voice comes from")
             self.source = theme.choice(self, list(SOURCES), self._set_source)
@@ -54,10 +55,11 @@ class ProjectPage(Page):
 
 
 KEYS = (("Space", "Play / pause"), ("← / →", "5 s back / on"), ("Shift + ← / →", "1 s back / on"), ("Home / End", "First / last moment"),
+        ("S", "Split at the playhead"),
         ("I / O", "Start / End of the block"), ("Delete", "Delete the block"), ("R", "Record the cue / stop"), ("Esc", "Select nothing"),
         ("Ctrl + Z / Y", "Undo / redo"), ("Ctrl + O", "Open video"), ("Ctrl + ,", "Settings"), ("F1", "This list"))
-MOUSE = (("Double-click", "Add a block in that track"), ("Wheel", "Zoom the timeline"), ("Shift + wheel", "Move the timeline"),
-         ("Drag an edge", "Change Start or End"))
+MOUSE = (("Double-click", "Add an overlay or a cue"), ("Wheel", "Zoom the timeline"), ("Shift + wheel", "Move the timeline"),
+         ("Drag an edge", "Change Start or End, trim"))
 
 
 class ShortcutsPage(Page):

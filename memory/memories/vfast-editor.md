@@ -5,13 +5,13 @@ metadata:
   type: project
   tier: T1
   created: 2026-12-23 11:56
-  updated: 2026-12-23 14:50
+  updated: 2026-12-23 21:11
 ---
 
 # vfast Editor - plan
 
-Status: **phase 1 (engine, commit 19d3596), phase 2 (window, commit b0cc5c3) and phase 3 (voice, uncommitted) built; phases 4-5 not built.** Each phase is its own chat session.
-**The timeline is going to change to clips: phases 4-9 are in [[vfast-editor-clips]], which wins where the two differ.** Phases 4 and 5 below are now its phases 8 and 9.
+Status: **phase 1 (engine, commit 19d3596), phase 2 (window, commit b0cc5c3) and phase 3 (voice, commit a448b8c) built; phases 4-5 not built.** Each phase is its own chat session.
+**Since phase 6 the timeline is a row of clips on final time (no Remove / Speed-up / Result view): phases 4-9 are in [[vfast-editor-clips]], which wins where the two differ.** Phases 4 and 5 below are now its phases 8 and 9.
 Read "Phase 3 as built" and "Rules of the run" first, then [[vfast-editor-clips]].
 Run from source: `venv-gui\Scripts\python.exe gui\editor_main.py [video]`.
 
@@ -325,6 +325,7 @@ vfast-editor/  vfast-editor.exe, _internal/, bin/ (ffmpeg, ffprobe, mpv, models)
 - Voice source: the TTS route is still undecided ([[voiceover-engines]]). The editor can start with Recorded only.
 
 ## Change log
+- 2026-12-23 21:11: Status: the window runs on clips now, see [[vfast-editor-clips]].
 - 2026-12-23 14:47: Points to [[vfast-editor-clips]] for everything after phase 3.
 - 2026-12-23 14:21: Phase 3 built and tested (cues, recording, playing, ElevenLabs, Settings); handoff to phase 4.
 - 2026-12-23 13:12: Phase 2 built and tested (window, timeline, inspector, live overlays, moving, undo, autosave, render); handoff to phase 3.

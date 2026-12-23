@@ -8,13 +8,13 @@ from tkinter import filedialog
 
 import customtkinter as ctk
 
-from core.edit_render import RenderError, probe
+from core.edit_render import RenderError
 from core.paths import ffmpeg_path, ffprobe_path, mpv_path
 from editor import recent, theme
 from editor.edit_timeline import focus_is_text
 from editor.inspector.project import ShortcutsPage
 from editor.inspector.settings import SettingsPage
-from editor.model import EditModel
+from editor.model import EditModel, open_media
 from editor.start_screen import StartScreen
 from editor.workspace import Workspace
 
@@ -106,7 +106,7 @@ class EditorWindow(ctk.CTk):
         def work():
             src, error = None, ""
             try:
-                src = probe(path) if os.path.isfile(path) else None
+                src = open_media(path) if os.path.isfile(path) else None
                 error = "" if src else "it is not there any more"
             except (RenderError, ValueError) as exc:
                 error = str(exc)
@@ -151,7 +151,8 @@ class EditorWindow(ctk.CTk):
     # ---- keys --------------------------------------------------------------------------------------------------------
     def _bind_keys(self):
         self.bind("<Button-1>", self._leave_field, add="+")
-        plain = {"<space>": "play_pause", "<Home>": "go_start", "<End>": "go_end", "<Delete>": "delete_selected", "<Escape>": "escape"}
+        plain = {"<space>": "play_pause", "<Home>": "go_start", "<End>": "go_end", "<Delete>": "delete_selected", "<Escape>": "escape",
+                 "<KeyPress-s>": "split", "<KeyPress-S>": "split"}
         for seq, name in plain.items():
             self.bind(seq, lambda e, n=name: self._key(e, lambda ws: getattr(ws, n)()))
         for seq, s in (("<Left>", -5), ("<Right>", 5), ("<Shift-Left>", -1), ("<Shift-Right>", 1)):

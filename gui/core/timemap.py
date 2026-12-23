@@ -1,8 +1,8 @@
 """Source time <-> output time of an edit (vfast Editor). Pure.
 
 Built from `cut.plan_segments` (the single source of truth for what is kept / sped up), with every border moved to the
-nearest source frame and every length counted in whole output frames. core/edit_render.py makes exactly these frames,
-so the map is what the file has, however many segments there are (no drift):
+nearest source frame and every length counted in whole output frames. Version 1 edits are converted with it
+(core/clipspec.py), so they keep every frame:
 
     keep   source frames a..b-1               -> b - a output frames
     fast   every factor-th of source a..b-1   -> ceil((b - a) / factor) output frames

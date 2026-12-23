@@ -57,7 +57,8 @@ def is_default_edit(spec: dict) -> bool:
 
 def next_id(rows: list[dict], track: str) -> str:
     p = PREFIX[track]
-    return f"{p}{max([int(m[1]) for r in rows if (m := re.fullmatch(p + r'(\d+)', str(r.get('id', ''))))], default=0) + 1}"
+    used = [int(m[1]) for r in rows if (m := re.fullmatch(p + r"(\d+)", str(r.get("id", ""))))]
+    return f"{p}{max(used, default=0) + 1}"
 
 
 def _ids(rows: list[dict], track: str) -> list[dict]:

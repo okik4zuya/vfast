@@ -24,9 +24,10 @@ class RenderPage(Page):
 
     def sync(self):
         m, job = self.model, self.ws.job
-        left_out = tuple(w.message for w in m.warnings if w.kind in ("incomplete", "overlay_removed", "bad_time", "audio_missing", "audio_stale"))
+        left_out = tuple(w.message for w in m.warnings if w.kind in ("incomplete", "overlay_hidden", "cue_lost", "cue_hidden", "audio_missing", "audio_stale"))
+        gone = next((w.message for w in m.warnings if w.kind == "file_missing"), "")
         left_out += tuple(f"{name} has no voice yet." for name in m.silent_cues())
-        state = (job.state, job.stopping, m.writable, bool(m.tmap.pieces), m.tmap.output_length, left_out)
+        state = (job.state, job.stopping, m.writable, gone, m.total, left_out)
         if job.running and self._shown and self._shown[:2] == state[:2]:
             self._progress()
             return
@@ -58,10 +59,10 @@ class RenderPage(Page):
         self.title.configure(text="Render")
         if self.ws.job.state == "stopped":
             self._note("Stopped. No video was written.", muted=False)
-        self._pair("Length", f"{theme.clock(m.total)}  →  {theme.clock(m.tmap.output_length)}")
+        self._pair("Length", f"{theme.clock(m.source.duration)}  →  {theme.clock(m.total)}")
         self._pair("File", os.path.basename(out))
         problem = "This folder is read-only: the video cannot be written here." if not m.writable else \
-            "Everything is removed: there is nothing to render." if not m.tmap.pieces else ""
+            "Everything is removed: there is nothing to render." if not m.seq.items else self._shown[3]
         if problem:
             WarningBox(self.body, problem).pack(fill="x", pady=6)
             return

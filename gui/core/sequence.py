@@ -185,6 +185,19 @@ class Sequence:
 
 
 # ---- mpv ----------------------------------------------------------------------------------------------------
+def joined(seq: Sequence) -> Sequence:
+    """The same on player time with as few clips as possible: what follows on in its file is one clip, whatever its speed.
+    So a split or another speed gives the same `edl`, and the player need not load anything."""
+    clips: list[Clip] = []
+    for p in seq.items:
+        last = clips[-1] if clips else None
+        if last and last.file == p.clip.file and abs(last.end - p.clip.start) < TOL:
+            clips[-1] = Clip(last.id, last.file, last.start, p.clip.end)
+        else:
+            clips.append(Clip(p.clip.id, p.clip.file, p.clip.start, p.clip.end))
+    return Sequence(clips, seq.fps, seq.media)
+
+
 def _entry(path: str, start: float, length: float) -> str:
     return f"%{len(path.encode('utf-8'))}%{path},{start:.6f},{length:.6f}"      # length-quoted: any name works
 

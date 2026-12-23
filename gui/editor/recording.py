@@ -93,7 +93,7 @@ class Recording:
 
     # ---- start and stop ----------------------------------------------------------------------------------------
     def start(self, cue_id: str, mic: str, at: float) -> str:
-        """"" or why not. `at`: where the picture starts (source seconds)."""
+        """"" or why not. `at`: where the picture starts (player seconds)."""
         m, cue = self.model, self.model.row("voice", cue_id)
         if self.busy or cue is None:
             return ""

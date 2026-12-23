@@ -1,8 +1,8 @@
 """Hear one cue with its picture. The voice plays in a second mpv without a window, because speech always runs at normal
-speed while the embedded player skips removed parts and speeds others up (its Result view). Also the silent picture while a
-take is being recorded.
+speed while the embedded player plays some clips faster. Also the silent picture while a take is being recorded. Seconds here are
+player time (core/sequence.py).
 
-The original sound is silenced with `volume`, not `mute`: assets/mpv/vfast_ranges.lua uses mute for the speed-up parts and
+The original sound is silenced with `volume`, not `mute`: assets/mpv/vfast_clips.lua uses mute for the sped-up clips and
 would switch the sound on again when it leaves one. Its track is switched off as well: sound that is already prepared (0.2 s)
 delays every change of speed, which put the picture 0.5 s ahead after a speed-up."""
 import os
@@ -21,7 +21,7 @@ READY = 4.0               # s: longest wait for the players to be ready
 
 class CuePlayer:
     def __init__(self, embed, post, on_change):
-        """on_change(): `cue` / `active` changed (the owner switches Result view to match)."""
+        """on_change(): `cue` / `active` changed."""
         self.embed, self._post, self._changed = embed, post, on_change
         self.cue = ""                    # the cue being heard
         self.active = False              # this object drives the embedded player
@@ -33,7 +33,7 @@ class CuePlayer:
 
     # ---- Tk thread ------------------------------------------------------------------------------------------------
     def play(self, cue_id: str, path: str, start: float, silent: bool):
-        """start: source seconds; silent: the original sound is off."""
+        """start: player seconds; silent: the original sound is off."""
         self._begin(cue_id, path, start, silent)
         self._go.set()
 
@@ -89,6 +89,8 @@ class CuePlayer:
             return there() and send_command(pipe, list(command))
         volume, track, voice = None, None, None
         try:
+            while alive() and there() and self.embed.loading:        # an edit just before: its clips first
+                time.sleep(0.03)
             tell("set_property", "pause", True)
             if silent and there():
                 volume = query_property(pipe, "volume")

@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-23 19:30
+  updated: 2026-12-23 21:11
 ---
 
 # vfast — To-Do
@@ -150,13 +150,14 @@ metadata:
 - [ ] vfast Editor: user click-test after the last phase - see [[vfast-editor]]
 - [x] vfast Editor phase 1: check live overlays in the embedded mpv (swap while playing, images, long recording), then timemap, editspec, edit_render + tests - see [[vfast-editor]]
 - [x] vfast Editor phase 2: window, start screen, timeline, inspector, live overlays, undo, Render, 47 tests - see [[vfast-editor]]
-- [ ] vfast Editor phases 2-3: user click-test from source (`gui/editor_main.py`) with the real microphone and key, then commit phase 3 if OK - see [[vfast-editor]]
+- [x] vfast Editor phases 2-3: user click-test from source (`gui/editor_main.py`) with the real microphone and key, then commit phase 3 if OK - see [[vfast-editor]]
 - [x] vfast Editor phase 3: Voice (text, Record, play a cue, ElevenLabs key in Settings, Generate) - see [[vfast-editor]]
 - [ ] Old Voiceover panel: ffmpeg keeps the microphone open when vfast crashes during a take; use `vo_record.tied_popen` - see [[vfast-editor]]
 - [x] vfast Editor phase 4: preview trial (go: mpv EDL + render per clip) - see [[vfast-editor-clips]]
 - [x] vfast Editor phase 5: clip engine (sequence, spec v2, conversion, render per clip) - see [[vfast-editor-clips]]
-- [ ] vfast Editor phase 5: user commits it (after phase 3), before phase 6 starts - see [[vfast-editor-clips]]
-- [ ] vfast Editor phase 6: clip timeline in the window, everything of phases 2-3 on it - see [[vfast-editor-clips]]
+- [x] vfast Editor phase 5: user commits it (after phase 3), before phase 6 starts - see [[vfast-editor-clips]]
+- [x] vfast Editor phase 6: clip timeline in the window, everything of phases 2-3 on it - see [[vfast-editor-clips]]
+- [ ] vfast Editor phase 6: user click-test (with the real microphone), then commit, before phase 7 starts - see [[vfast-editor-clips]]
 - [ ] vfast Editor phase 7: arranging (reorder, copy, Copy to start, other files, waveform) - see [[vfast-editor-clips]]
 - [ ] vfast Editor phase 8: Draft, keyboard, small windows, error screens, long recording - see [[vfast-editor]]
 - [ ] vfast Editor phase 9: onedir build + zip, bin/ beside the exe - see [[vfast-editor]]

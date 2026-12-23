@@ -16,7 +16,7 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from core import editspec as es, settings, vo_record as vr, voiceover as vo  # noqa: E402
-from core.edit_render import Source  # noqa: E402
+from core.sequence import Media  # noqa: E402
 from core.paths import ffmpeg_path  # noqa: E402
 from editor import eleven as el, key_store, model as em, recording as rc  # noqa: E402
 from tests.test_editor_window import FakeRegistry, no_network  # noqa: E402
@@ -82,7 +82,7 @@ class VoiceBase(unittest.TestCase):
             self.addCleanup(p.stop)
         os.environ.pop(vo.ENV_KEY, None)
         self.m = em.EditModel(lambda ms, fn: None, lambda job: None)
-        self.m.open(Source(self.video, self.TOTAL, 640, 360, Fraction(30), "h264", True))
+        self.m.open({"m1": Media(self.video, self.TOTAL, 640, 360, Fraction(30), "h264", True)})
         self.calls, self.jobs, self.changes = queue.Queue(), {}, 0
 
     # a small event loop: post(), after() and cancel()
@@ -108,6 +108,12 @@ class VoiceBase(unittest.TestCase):
                     fn()
             time.sleep(0.005)
 
+    def cut_out(self, a, b):
+        """Split at both ends, delete what is between."""
+        self.m.split(a)
+        self.m.split(b)
+        self.m.delete("clips", self.m.selected[1])
+
     def cue(self, start, text="", **fields):
         cid = self.m.add("voice", start)
         self.m.update_row("voice", cid, text=text, **fields)
@@ -125,9 +131,11 @@ class Room(VoiceBase):
     def test_room_is_counted_in_the_finished_video(self):
         a, b = self.cue(10, "satu dua tiga empat lima"), self.cue(40)
         self.assertAlmostEqual(self.m.cue_budget(a).slot, 29.7, delta=0.02)
-        r, f = self.m.add("remove", 12), self.m.add("fast", 20)
-        self.m.set_span("remove", r, 12, 18)
-        self.m.set_span("fast", f, 20, 32)                                  # 3x: 12 s last 4 s
+        self.cut_out(12, 18)
+        self.m.split(14)                                                    # the file's 20
+        self.m.split(26)
+        self.m.set_speed(self.m.selected[1], 3)                             # 12 s last 4 s
+        self.assertAlmostEqual(self.m.span("voice", b)[0], 40 - 6 - 8, delta=0.05)
         self.assertAlmostEqual(self.m.cue_budget(a).slot, 30 - 6 - 8 - 0.3, delta=0.05)
         self.assertEqual((self.m.next_cue(a), self.m.next_cue(b)), (b, None))
         self.assertAlmostEqual(self.m.cue_budget(b).slot, 20, delta=0.05)
@@ -144,15 +152,15 @@ class Room(VoiceBase):
         self.assertEqual(self.m.warnings_for("voice", a), [])
 
     def test_overlap_is_solved_over_a_cut(self):
-        r = self.m.add("remove", 15)
-        self.m.set_span("remove", r, 15, 25)
         a, b, c = self.cue(12), self.cue(14), self.cue(50)
+        self.cut_out(15, 25)
         self.take(a, 6.0)
         self.take(b, 1.0)
         w, = self.m.warnings
         self.assertEqual((w.kind, w.id, self.m.fix_label(w)), ("cue_overlap", a, "Move Cue 2 after it"))
         self.m.fix(w)
-        self.assertAlmostEqual(self.m.span("voice", b)[0], 12 + 6 + 0.3 + 10, delta=0.01)       # 3 s before the cut, 3 after
+        self.assertAlmostEqual(self.m.span("voice", b)[0], 12 + 6 + 0.3, delta=0.04)
+        self.assertAlmostEqual(self.m.span("voice", c)[0], 40, delta=0.04)
         self.assertEqual(self.m.warnings, [])
 
     def test_past_the_end_starts_earlier_unless_someone_speaks(self):
@@ -163,13 +171,13 @@ class Room(VoiceBase):
         self.m.fix(w)
         self.assertAlmostEqual(self.m.span("voice", a)[0], 55, delta=0.01)
         self.assertEqual(self.m.warnings, [])
-        self.m.set_span("voice", a, 57, None)
+        self.m.set_span("voice", a, 57)
         b = self.cue(52)
         self.take(b, 4.5)
         w, = self.m.warnings
         self.assertEqual((w.id, w.fix), (a, ""))
 
-    def test_a_take_whose_file_is_gone_and_a_cue_after_the_last_kept_part(self):
+    def test_a_take_whose_file_is_gone_and_a_cue_whose_clip_is_gone(self):
         a = self.cue(10)
         self.take(a, 2.0)
         os.remove(vr.take_path(self.m.home, "c1-t1.flac"))
@@ -178,13 +186,15 @@ class Room(VoiceBase):
         self.assertEqual((w.kind, w.fix), ("audio_missing", "Remove the take"))
         self.m.fix(w)
         self.assertEqual((self.m.row("voice", a)["takes"], self.m.warnings), ([], []))
-        r = self.m.add("remove", 50)
-        self.m.set_span("remove", r, 50, 60)
-        self.m.set_span("voice", a, 55, None)
+        self.m.set_span("voice", a, 55)
+        self.m.split(50)
+        said = self.m.delete("clips", "v2")
+        self.assertIn("1 cue lost its place", said)
         w, = self.m.warnings
-        self.assertEqual(self.m.fix_label(w), "Delete it")
-        self.m.fix(w)
-        self.assertEqual(self.m.rows("voice"), [])
+        self.assertEqual((w.kind, self.m.fix_label(w)), ("cue_lost", "Move to playhead"))
+        self.assertEqual(self.m.silent_cues(), [])                          # nothing is generated for a cue nobody hears
+        self.m.fix(w, 20)
+        self.assertEqual((self.m.span("voice", a)[0], self.m.warnings), (20, []))
 
     def test_takes_are_chosen_dropped_and_come_back(self):
         a = self.cue(10)
@@ -314,7 +324,7 @@ class Recording(VoiceBase):
             out = subprocess.run(["tasklist", "/fi", f"PID eq {ffmpeg}"], capture_output=True, text=True, creationflags=NOWIN).stdout
             return "ffmpeg" in out
         self.until(lambda: not recording(), 5)                               # it does not go on listening
-        self.m.open(self.m.source)
+        self.m.open({"m1": self.m.source})
         w, = self.m.warnings
         self.assertEqual((w.kind, w.id, self.m.fix_label(w)), ("leftover", self.a, "Recover"))
         self.rec.recover(self.a)

@@ -312,8 +312,12 @@ class Files(unittest.TestCase):
         self.assertEqual(len(notes), 3)
         self.assertEqual((len(spec["overlay"]), spec["fast_audio"]), (1, "keep"))
 
+    def write(self, spec):
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(spec, f)
+
     def test_an_old_file_is_converted_once_and_kept(self):
-        sidecar.write_sidecar(self.video, self.old(), v1.EDIT)
+        self.write(self.old())
         with open(self.path, "rb") as f:
             before = f.read()
         spec, _ = cs.read_edit(self.video, self.media)
@@ -321,12 +325,12 @@ class Files(unittest.TestCase):
             self.assertEqual(f.read(), before)
         self.assertEqual(cs.read_edit(self.video, self.media), (spec, []))
         self.assertEqual(sorted(os.listdir(self.dir)), ["a.edit.json", "a.edit.v1.json"])
-        sidecar.write_sidecar(self.video, dict(self.old(), fast_factor="2"), v1.EDIT)          # another old one: both are kept
+        self.write(dict(self.old(), fast_factor="2"))          # another old one: both are kept
         cs.read_edit(self.video, self.media)
         self.assertIn("a.edit.v1-2.json", os.listdir(self.dir))
 
     def test_session(self):
-        sidecar.write_sidecar(self.video, self.old(), v1.EDIT)
+        self.write(self.old())
         s = cs.EditSession(lambda ms, fn: fn, lambda h: None, lambda: self.media)
         s.switch_video(self.video)
         self.assertEqual(len(s.spec["clips"]), 4)
