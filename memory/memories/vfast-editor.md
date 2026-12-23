@@ -5,12 +5,12 @@ metadata:
   type: project
   tier: T1
   created: 2026-12-23 11:56
-  updated: 2026-12-23 12:34
+  updated: 2026-12-23 12:44
 ---
 
 # vfast Editor - plan
 
-Status: **phase 1 (engine) built, uncommitted; phases 2-5 not built.** On 2026-12-23 the user stopped the run after phase 1: phase 2 is done in a
+Status: **phase 1 (engine) built, committed by the user as 19d3596; phases 2-5 not built.** On 2026-12-23 the user stopped the run after phase 1: phase 2 is done in a
 new chat session. Read "Phase 1 as built", "Handoff to phase 2" and "Rules of the run" first.
 
 ## Phase 1 as built
@@ -33,6 +33,7 @@ Differences from the plan (the code is right):
 Checked: live overlay in the embedded mpv on the real 52 min recording: 0 dropped frames with no overlay / text + blur / + image, 20 swaps while
 playing, swap while paused, after seeks. Drift test with 100+ pieces: every frame right. Cue starts within 5 ms in the voice track, within 30 ms in the
 AAC file; original silent only under cues; changed narration does not re-encode the picture; Stop leaves nothing.
+Tests 2026-12-23: 32 new OK; 446 old, 445 OK in the parallel run, the other (`test_mpv_ranges` badge status, timing) passed 3 of 3 alone.
 Known cost: ffmpeg's `aac` encoder runs at about 16x real time, so step 2 takes minutes on a 52 min video (`aac_mf` not decided). Measure in phase 4.
 
 ## Handoff to phase 2
@@ -252,6 +253,7 @@ vfast-editor/  vfast-editor.exe, _internal/, bin/ (ffmpeg, ffprobe, mpv, models)
 - Voice source: the TTS route is still undecided ([[voiceover-engines]]). The editor can start with Recorded only.
 
 ## Change log
+- 2026-12-23 12:44: Phase 1 closed: test results, commit 19d3596.
 - 2026-12-23 12:34: Phase 1 built (engine + tests), differences and handoff written; run stopped here by the user, phase 2 in a new session.
 - 2026-12-23 12:13: Name / version confirmed; autonomous run without commits; real recording (copy) for the long test.
 - 2026-12-23 12:10: Scope of 0.1.0 reduced (one speed factor, 3 overlay types, no synced voice preview); live overlays tested in mpv; autosave section.
