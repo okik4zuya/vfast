@@ -6,7 +6,8 @@
                                                        exact samples and fed through a pipe, + voice -> AAC
 
 `sig` covers what is seen in a clip, not where it stands: another order, a copy or other narration encodes nothing, one
-changed clip encodes one. Files are written as `.part` and renamed when complete, so after a Stop the finished clips are
+changed clip encodes one. A long clip is cut into pieces of a minute for this (`pieces`), so a change encodes that minute
+and not an hour. Files are written as `.part` and renamed when complete, so after a Stop the finished clips are
 used again. Clip files nobody uses are deleted after a successful render.
 
 Frames: ffmpeg starts at a key frame well before the clip and hands over everything from there with its time stamps;
@@ -32,11 +33,12 @@ from core.edit_render import RenderError, Result, Stopped, _FLAGS, _remove, soun
 from core.overlay import build_filter
 from core.overlay_assets import picture_effect
 from core.paths import ffmpeg_path, ffprobe_path
-from core.sequence import Media, Placed, Sequence
+from core.sequence import TOL, Clip, Media, Placed, Sequence
 
 PIPELINE_VERSION = 1
 LEAD = 0.5                   # s before a clip at which ffmpeg starts at the latest (open GOPs; sound decoders warm up)
 FADE = 0.005                 # s of fade at both ends of a piece of original sound: a hard cut clicks
+PIECE = 60.0                 # s of a long clip in one clip file; clips up to half as long again stay whole
 SAMPLE = 4                   # bytes: 16 bit, stereo
 
 
@@ -193,6 +195,43 @@ def clip_job(spec: dict, seq: Sequence, p: Placed, quality: str, folder: str) ->
     return ClipJob(p, graph, seek, hashlib.sha256(key.encode("utf-8")).hexdigest()[:20])
 
 
+def pieces(spec: dict, seq: Sequence) -> tuple[dict, Sequence]:
+    """The same frames with every long clip cut up, only for the clip files. The cuts stand at whole minutes of the FILE, so a
+    trimmed start or a split somewhere leaves the other pieces as they are, and their files are used again."""
+    clips, parts = [], {}
+    for p in seq.items:
+        c, m, fps = p.clip, seq.media[p.clip.file], float(seq.fps)
+        step, cuts = PIECE * max(round(c.speed), 1), []
+        if p.length > 1.5 * step:
+            for k in range(int(c.start // step) + 1, int(c.end // step) + 1):
+                cut = c.start + seq.span(c.id, m.snap(k * step), c.end)[0] * c.speed / fps          # a border between two project frames
+                near = m.snap(cut)
+                cut = near if abs(near - cut) < TOL else round(cut, 6)
+                if min(cut - c.start, c.end - cut) > step / 12:
+                    cuts.append(cut)
+        new, edges = [], [c.start, *cuts, c.end]
+        for k, (a, b) in enumerate(zip(edges, edges[1:])):
+            early = 0.0
+            if k and c.speed == 1 and m.fps == seq.fps:            # frame for frame: begin on the frame that is shown there, so a
+                early = a - m.snap(m.frame_at(a))                  # clip that began between two frames gives the same pieces
+            new.append((replace(c, id=f"{c.id}/{k}", start=round(a - early, 6), end=round(b - early, 6)), early))
+        if len(new) > 1 and Sequence([n for n, _ in new], seq.fps, seq.media).frames == p.n:
+            parts[c.id] = new
+            clips += [n for n, _ in new]
+        else:
+            clips.append(c)
+    if not parts:
+        return spec, seq
+
+    def spread(part):
+        if part["clip"] not in parts:
+            return [part]
+        return [dict(part, clip=c.id, **{"from": part["from"] - early, "to": part["to"] - early}) for c, early in parts[part["clip"]]
+                if part["from"] - early < c.end and part["to"] - early > c.start]
+    overlay = [dict(fx, parts=[x for part in fx["parts"] for x in spread(part)]) for fx in spec["overlay"]]
+    return dict(spec, overlay=overlay), Sequence(clips, seq.fps, seq.media)
+
+
 def untouched(spec: dict, seq: Sequence, quality: str) -> bool:
     """The whole video as it is: its own picture is copied."""
     m = seq.media[cs.MAIN]
@@ -289,7 +328,7 @@ def sound_filters(run: SoundRun, rate: int, lead: float) -> str:
 @dataclass
 class ClipResult(Result):
     encoded: int = 0             # clip files made in this render
-    reused: int = 0              # clips of the edit whose file was already there (a copy of a clip counts too)
+    reused: int = 0              # clips (or pieces) of the edit whose file was already there (a copy of a clip counts too)
 
 
 class ClipRender(er.Render):
@@ -357,7 +396,8 @@ class ClipRender(er.Render):
         """The clip files in the order of the track, made where there is none yet."""
         folder = clips_dir(self.video)
         os.makedirs(folder, exist_ok=True)
-        jobs = [clip_job(self.spec, seq, p, self.quality, tmp) for p in seq.items]
+        spec, seq = pieces(self.spec, seq)
+        jobs = [clip_job(spec, seq, p, self.quality, tmp) for p in seq.items]
         files = [os.path.join(folder, f"{self.quality}-{j.sig}.mp4") for j in jobs]
         info = {}
         for j, path in zip(jobs, files):
@@ -413,7 +453,9 @@ class ClipRender(er.Render):
         if not plan.placements:
             return None, []
         sig = hashlib.sha256(f"{vo.preview_signature(plan.placements, total)}|{rate}".encode()).hexdigest()[:16]
-        voice = os.path.join(cs.work_dir(self.video), f"voice-{sig}.flac")
+        voice, own = os.path.join(cs.work_dir(self.video), f"voice-{sig}.flac"), "voice-"
+        if self.quality == "draft" and not os.path.isfile(voice):      # a draft uses that of the full render, but never replaces it
+            voice, own = os.path.join(cs.work_dir(self.video), f"draft-voice-{sig}.flac"), "draft-voice-"
         if not os.path.isfile(voice):
             part = voice + ".part"
             try:
@@ -422,7 +464,8 @@ class ClipRender(er.Render):
                 os.replace(part, voice)
             finally:
                 _remove(part)
-        self._keep_only("voice-", voice)
+        if self.quality != "draft" or own != "voice-":
+            self._keep_only(own, voice)
         return voice, plan.placements
 
     def _finish(self, seq: Sequence, picture: list[str], joined: bool, tmp: str, res: ClipResult):
@@ -448,7 +491,7 @@ class ClipRender(er.Render):
         if graph:
             with open(os.path.join(tmp, "graph.txt"), "w", encoding="utf-8") as f:
                 f.write(graph)
-            cmd += ["-/filter_complex", "graph.txt", "-map", "[out]", "-c:a", "aac", "-b:a", "192k"]
+            cmd += ["-/filter_complex", "graph.txt", "-map", "[out]", "-c:a", "aac", *(["-aac_coder", "fast"] if self.quality == "draft" else []), "-b:a", "192k"]
         cmd += ["-movflags", "+faststart", "-f", "mp4", os.path.abspath(part)]
         if original:
             self._feed(cmd, seq, rate, part, tmp)

@@ -156,6 +156,9 @@ class EditTimeline(TimelineView):
     def redraw(self):
         super().redraw()
         c, top = self.canvas, self._lane_y0()
+        for item in c.find_enclosed(self.vp.width - 60, self.TOP - 2, self.vp.width + 200, self.TOP + self.RULER_H):
+            if c.type(item) == "text" and c.bbox(item)[2] > self.vp.width:
+                c.delete(item)                      # a time cut in half at the right edge says nothing
         for t in self._cuts:                        # here something was taken out: a thin line between the two clips
             if self.vp.visible(t, t):
                 x = self.vp.x_of(t)
@@ -407,11 +410,16 @@ class EditTimeline(TimelineView):
             self.after_cancel(self._scroll_job)
             self._scroll_job = None
 
+    @property
+    def dragging(self) -> bool:
+        """A block is being moved or trimmed: until it is let go the keys must not change the edit under it (Esc ends it)."""
+        d = self._drag
+        return bool(d and d["kind"] in ("clips", "body", "left", "right") and d["moved"])
+
     # ---- the end of a drag ----------------------------------------------------------------------------------------------
     def cancel_drag(self) -> bool:
         """Esc: everything stays as it was. False = nothing was being dragged."""
-        d = self._drag
-        if not d or d["kind"] not in ("clips", "body", "left", "right") or not d["moved"]:
+        if not self.dragging:
             return False
         self._drag = self._trim = None
         self._stop_scroll()

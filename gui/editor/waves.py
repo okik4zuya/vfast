@@ -94,14 +94,18 @@ class Waves:
             if not folder:
                 return
             for path, data in todo.items():
+                to = folder
                 try:
-                    os.makedirs(folder, exist_ok=True)
                     to = os.path.join(folder, file_name(path))
+                    os.makedirs(folder, exist_ok=True)
                     with open(to + ".part", "wb") as f:
                         f.write(data)
                     os.replace(to + ".part", to)
                 except OSError:                      # read-only, full: it is worked out again next time
-                    pass
+                    try:
+                        os.remove(to + ".part")
+                    except OSError:
+                        pass
                 self._kept.add(path)
 
     def _work(self):

@@ -8,8 +8,10 @@ from core import settings
 from core import vo_record as vr
 from core import voiceover as vo
 from core.screen_record import list_microphones
+from editor import trouble
 
 COUNT, COUNT_MS, TICK_MS = 3, 600, 100
+SILENT_S = 4.0            # s without anything new in the file: the microphone gives nothing any more
 MIC_KEY, PANEL_MIC_KEY = "editor_mic", "voiceover_mic"      # the Voiceover panel's choice is the first proposal
 DROPPED = ".dropped"
 
@@ -74,9 +76,11 @@ class Recording:
         self._picture, self._changed = picture, on_change
         self._recorder = recorder or vr.TakeRecorder(popen=vr.tied_popen)
         self.state, self.cue, self.count = "idle", "", 0
+        self.on_lost = lambda: None                  # the microphone gave up: which ones are there now?
         self.notes: dict[str, str] = {}              # cue id -> advice or what went wrong
         self._take, self._raw, self._t0 = "", "", 0.0
         self._job = self._thread = self._result = None
+        self._size, self._grew = 0, 0.0
 
     @property
     def active(self) -> bool:
@@ -112,9 +116,10 @@ class Recording:
         try:
             self._recorder.start(vr.dshow_input(mic), self._raw, log=lambda t: None)
         except (vr.RecordError, OSError) as exc:
-            return f"The recording could not start: {exc}"
+            return f"The recording could not start: {trouble.explain(exc, m.home)}"
         self.notes.pop(cue_id, None)
         self.state, self.cue, self.count = "count", cue_id, COUNT
+        self._size, self._grew = 0, 0.0
         self._picture.hush(at)
         self._job = self._after(COUNT_MS, self._tick)
         self._changed()
@@ -125,12 +130,16 @@ class Recording:
         if not self.active:
             return
         why = self._recorder.failure()
-        if why is not None:
+        if why is not None or self._stalled():
+            full = trouble.is_full(why or "", self.model.home)
+            if not full:
+                self.on_lost()
             if self.state == "rec":
-                self._finish("The microphone stopped by itself: this take ends there.")
+                self._finish("The disk is full: this take ends there. Free some space before the next one." if full else
+                             "The microphone stopped by itself: this take ends there. Is it still plugged in?")
             else:
-                self._throw_away("The microphone cannot be used. Is another program using it? "
-                                 f"({why.split(' / ')[-1][:160]})")
+                self._throw_away("Nothing can be recorded: the disk is full. Free some space, then try again." if full else
+                                 "The microphone cannot be used. Is it plugged in, or is another program using it?")
             return
         if self.state == "count":
             self.count -= 1
@@ -142,6 +151,18 @@ class Recording:
             self._picture.roll()
         self._job = self._after(TICK_MS, self._tick)
         self._changed()
+
+    def _stalled(self) -> bool:
+        """Some drivers go on without a word when the microphone is pulled out. Silence is written too, so a file that has begun
+        and does not grow means that."""
+        try:
+            size = os.path.getsize(self._raw)
+        except OSError:
+            size = 0
+        now = self._recorder.elapsed()
+        if size != self._size:
+            self._size, self._grew = size, now
+        return size > 0 and now - self._grew > SILENT_S
 
     def _no_tick(self):
         if self._job is not None:
@@ -208,7 +229,7 @@ class Recording:
                 said = "Nobody was heard in this recording. Is it the right microphone, and is it switched on?"
                 _drop(raw)
             except Exception as exc:                   # noqa: BLE001 - never leave the page on "Finishing"
-                said = f"The take could not be finished: {str(exc)[-200:] or type(exc).__name__}"
+                said = f"The take could not be finished: {trouble.explain(exc, home)[-300:]}"
             self._result = (cue_id, text, take, said)
             self._post(self._collect)
         self._thread = threading.Thread(target=work, daemon=True)

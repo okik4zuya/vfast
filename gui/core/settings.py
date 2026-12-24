@@ -30,7 +30,8 @@ def set(key: str, value) -> None:
     data[key] = value
     try:
         os.makedirs(os.path.dirname(_path()), exist_ok=True)
-        with open(_path(), "w", encoding="utf-8") as f:
+        with open(_path() + ".tmp", "w", encoding="utf-8") as f:      # then replace: a full disk must not cost all settings
             json.dump(data, f, indent=2)
+        os.replace(_path() + ".tmp", _path())
     except OSError:
         pass

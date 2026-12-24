@@ -4,7 +4,7 @@ import os
 import customtkinter as ctk
 
 from core.edit_render import default_output, log_file
-from editor import theme
+from editor import rendered, theme, trouble
 from editor.inspector.base import WRAP, Page, WarningBox
 
 
@@ -27,10 +27,11 @@ class RenderPage(Page):
         left_out = tuple(w.message for w in m.warnings if w.kind in ("incomplete", "overlay_hidden", "cue_lost", "cue_hidden", "audio_missing", "audio_stale"))
         gone = next((w.message for w in m.warnings if w.kind == "file_missing"), "")
         left_out += tuple(f"{name} has no voice yet." for name in m.silent_cues())
-        state = (job.state, job.stopping, m.writable, gone, m.total, left_out)
-        if job.running and self._shown and self._shown[:2] == state[:2]:
+        if job.running and self._shown and self._shown[:2] == (job.state, job.stopping):
             self._progress()
             return
+        files = () if job.running else tuple(rendered.state(m.video, m.spec, q) for q in ("full", "draft"))
+        state = (job.state, job.stopping, m.writable, gone, m.total, left_out, files)
         if state == self._shown:
             return
         self._shown = state
@@ -59,7 +60,8 @@ class RenderPage(Page):
         self.title.configure(text="Render")
         if self.ws.job.state == "stopped":
             self._note("Stopped. No video was written.", muted=False)
-        self._pair("Length", f"{theme.clock(m.source.duration)}  →  {theme.clock(m.total)}")
+        was, now = theme.clock(m.source.duration), theme.clock(m.total)
+        self._pair("Length", now if was == now else f"{was}  →  {now}")
         self._pair("File", os.path.basename(out))
         problem = "This folder is read-only: the video cannot be written here." if not m.writable else \
             "Everything is removed: there is nothing to render." if not m.seq.items else self._shown[3]
@@ -69,12 +71,17 @@ class RenderPage(Page):
         if left_out:
             WarningBox(self.body, "Will be left out:\n" + "\n".join(left_out[:5]) + ("\n…" if len(left_out) > 5 else "")).pack(
                 fill="x", pady=6)
-        if os.path.exists(out):
-            self._note("The file exists already and will be replaced.")
-        self._buttons(("Start", self.ws.start_render, "main"))
+        full, draft = self._shown[6]
+        if full == "older":
+            WarningBox(self.body, "This file is older than the last edit. Start makes it new; the old one will be replaced.").pack(fill="x", pady=6)
+        elif full != "none":
+            self._note(("The file shows this edit already. " if full == "current" else "The file exists already. ") + "It will be replaced.")
+        self._buttons(("Start", self.ws.start_render, "main"), ("Draft 480p", lambda: self.ws.start_render("draft"), "soft"))
+        self._note({"none": "A draft is small and quick, to check the edit. It has its own file.", "unknown": "There is a draft already.",
+                    "older": "The draft is older than the last edit.", "current": "The draft shows this edit."}[draft])
 
     def _running(self, _):
-        self.title.configure(text="Rendering")
+        self.title.configure(text="Rendering" if self.ws.job.quality == "full" else "Rendering the draft")
         self._bars = {}
         for step, name in (("picture", "1. Picture"), ("voice", "2. Sound")):
             r = self.row(name, self.body)
@@ -97,20 +104,25 @@ class RenderPage(Page):
             bar.set(value)
 
     def _done(self, _):
-        res = self.ws.job.result
-        self.title.configure(text="Done")
+        res, full = self.ws.job.result, self.ws.job.quality == "full"
+        older = self._shown[6][0 if full else 1] == "older"
+        self.title.configure(text="Done" if full else "Draft done")
         self._pair("File", os.path.basename(res.output))
         self._pair("Size", size_text(res.output))
+        if older:
+            WarningBox(self.body, "The edit was changed after this render was started: this file is older than the last edit.").pack(
+                fill="x", pady=6)
         if res.skipped:
             WarningBox(self.body, "Left out:\n" + "\n".join(res.skipped[:5])).pack(fill="x", pady=6)
         self._buttons(("Play", self.ws.play_result, "soft"), ("Open folder", self.ws.open_result_folder, "ghost"),
-                      ("Render again", self.again, "ghost"))
+                      ("Render again", self.again, "main" if older else "ghost"))
 
     def _failed(self, _):
-        self.title.configure(text="Render failed")
-        WarningBox(self.body, self.ws.job.result.error or "Unknown error").pack(fill="x", pady=6)
+        self.title.configure(text="Render failed" if self.ws.job.quality == "full" else "Draft failed")
+        why = self._shown[3] or trouble.explain(self.ws.job.result.error or "Unknown error", os.path.dirname(self.model.video))
+        WarningBox(self.body, why).pack(fill="x", pady=6)
         self._note("No video was written. An older result was left as it is.")
-        self._buttons(("Try again", self.ws.start_render, "main"), ("Details", self._details, "soft"))
+        self._buttons(("Try again", lambda: self.ws.start_render(self.ws.job.quality), "main"), ("Details", self._details, "soft"))
 
     def _details(self):
         try:

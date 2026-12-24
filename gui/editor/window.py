@@ -4,13 +4,13 @@ import os
 import queue
 import sys
 import threading
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
-from core.edit_render import RenderError
 from core.paths import ffmpeg_path, ffprobe_path, mpv_path
-from editor import recent, theme
+from editor import recent, theme, trouble
+from editor.claim import Claim
 from editor.edit_timeline import focus_is_text
 from editor.inspector.project import ShortcutsPage
 from editor.inspector.settings import SettingsPage
@@ -45,6 +45,7 @@ class EditorWindow(ctk.CTk):
         self.start: StartScreen | None = None
         self.ws: Workspace | None = None
         self._opening = 0
+        self._claim: Claim | None = None      # the open video, for other windows
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self._bind_keys()
         self._poll_job = self.after(30, self._run_calls)
@@ -80,11 +81,19 @@ class EditorWindow(ctk.CTk):
 
     # ---- screens --------------------------------------------------------------------------------------------------
     def show_start(self, problem: str = ""):
-        missing = [os.path.basename(p) for p in (ffmpeg_path(), ffprobe_path(), mpv_path()) if not os.path.isfile(p)]
+        missing = self._missing()
         if missing:
-            problem = f"Missing in the bin folder: {', '.join(missing)}. The editor cannot work without them."
-        self.start = StartScreen(self, self.browse, self.open_video, problem, can_open=not missing)
+            problem = trouble.tools_text(missing)
+        self.start = StartScreen(self, self.browse, self.open_video, problem, can_open=not missing, on_retry=self._look_again)
         self.start.pack(fill="both", expand=True)
+
+    @staticmethod
+    def _missing() -> list[str]:
+        return trouble.missing_tools((ffmpeg_path(), ffprobe_path(), mpv_path()))
+
+    def _look_again(self):
+        self.start.destroy()
+        self.show_start()
 
     def browse(self):
         path = filedialog.askopenfilename(parent=self, title="Open a video", initialdir=recent.folder(), filetypes=VIDEOS)
@@ -101,6 +110,10 @@ class EditorWindow(ctk.CTk):
         """Reads the file first (in a thread); the open video stays until the new one is known to work."""
         self._opening += 1
         n = self._opening
+        missing = self._missing()
+        if missing:                           # also a video given on the command line
+            self._say(trouble.tools_text(missing))
+            return
         self._say(f"Opening {os.path.basename(path)}…")
 
         def work():
@@ -108,8 +121,8 @@ class EditorWindow(ctk.CTk):
             try:
                 src = open_media(path) if os.path.isfile(path) else None
                 error = "" if src else "it is not there any more"
-            except (RenderError, ValueError) as exc:
-                error = str(exc)
+            except Exception as exc:                     # noqa: BLE001 - never stay on "Opening"
+                error = str(exc) or type(exc).__name__
             self.post(lambda: self._probed(n, path, src, error))
         threading.Thread(target=work, daemon=True).start()
 
@@ -119,8 +132,17 @@ class EditorWindow(ctk.CTk):
         if src is None:
             self._say(f"{os.path.basename(path)} cannot be opened: {error.splitlines()[-1] if error else 'unknown reason'}")
             return
+        claim = self._claim if self._claim and self._claim.of(path) else Claim(path)
+        if claim is not self._claim and claim.shared and not messagebox.askyesno(
+                "Open in another window", f"{os.path.basename(path)} is already open in another vfast Editor window. Two windows overwrite each "
+                "other's changes: the one that saves last wins.\n\nOpen it here too?", icon="warning", default="no", parent=self):
+            claim.release()
+            self._say("")
+            return
         if self.ws is not None:
             if not self.ws.can_leave():
+                if claim is not self._claim:
+                    claim.release()
                 self._say("")
                 return
             self.ws.leave()
@@ -128,12 +150,23 @@ class EditorWindow(ctk.CTk):
         if self.start is not None:
             self.start.destroy()
             self.start = None
+        if claim is not self._claim:
+            self._let_go()
+            self._claim = claim
         model = EditModel(self.after, self.after_cancel)
         model.open(src)
+        if claim.shared:
+            model.notices.append("This video was open in another window too when it was opened here. The window that saves last wins: "
+                                 "close the other one.")
         recent.opened(path)
         self.title(f"{os.path.basename(path)} - {TITLE}")
         self.ws = Workspace(self, model, self.post, self.browse)
         self.ws.pack(fill="both", expand=True)
+
+    def _let_go(self):
+        if self._claim is not None:
+            self._claim.release()
+            self._claim = None
 
     def on_close(self):
         if self.ws is not None:
@@ -141,6 +174,7 @@ class EditorWindow(ctk.CTk):
                 return
             self.ws.leave()
             self.ws = None
+        self._let_go()
         for job in self.tk.call("after", "info"):            # timers of widgets that are going away
             try:
                 self.after_cancel(job)
@@ -173,6 +207,7 @@ class EditorWindow(ctk.CTk):
             self.bind(f"<Control-{key}>", lambda e: self._command(lambda ws: ws.redo()))
         for key in ("o", "O"):
             self.bind(f"<Control-{key}>", lambda e: self._browse_key())
+            self.bind_class("Text", f"<Control-{key}>", lambda e: None)      # Tk's own: a new line in the text, before the dialog
         self.bind("<F1>", lambda e: self._command(lambda ws: ws.show_page(ShortcutsPage)))
 
     def _key(self, event, do):
@@ -183,6 +218,8 @@ class EditorWindow(ctk.CTk):
             if event.keysym == "Escape":
                 self.focus_set()                                    # Esc leaves the field first
             return None
+        if self.ws.timeline.dragging and event.keysym != "Escape":
+            return "break"
         do(self.ws)
         return "break"
 
@@ -190,11 +227,12 @@ class EditorWindow(ctk.CTk):
         """A key with Ctrl / Alt that means the clips, but in a text field the text."""
         if self.ws is None or focus_is_text(self):
             return None
-        do(self.ws)
+        if not self.ws.timeline.dragging:
+            do(self.ws)
         return "break"
 
     def _command(self, do):
-        if self.ws is not None:
+        if self.ws is not None and not self.ws.timeline.dragging:
             do(self.ws)
         return "break"
 

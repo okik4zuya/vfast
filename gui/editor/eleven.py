@@ -8,7 +8,7 @@ import threading
 from dataclasses import dataclass
 
 from core import voiceover as vo
-from editor import key_store
+from editor import key_store, trouble
 
 
 @dataclass(frozen=True)
@@ -41,8 +41,8 @@ WORDS = {"wrong": "ElevenLabs does not accept this key.",
          "offline": "ElevenLabs cannot be reached. Is there an internet connection?"}
 
 
-def explain(exc: Exception) -> str:
-    return WORDS.get(kind_of(exc)) or str(exc) or type(exc).__name__
+def explain(exc: Exception, folder: str = "") -> str:
+    return WORDS.get(kind_of(exc)) or trouble.explain(exc, folder)
 
 
 @dataclass
@@ -228,7 +228,7 @@ class Eleven:
 
         def made(res, _):
             if isinstance(res, Exception):
-                self.problems[cue_id] = explain(res)
+                self.problems[cue_id] = explain(res, home)
                 return
             clip, fresh = res
             if fresh and clip.get("speech_end"):

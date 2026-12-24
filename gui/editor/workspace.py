@@ -16,13 +16,14 @@ from core.overlay_assets import effect_size, image_size
 from core.play import play
 from core.timeline_player import TimelinePlayer
 from core.voiceover import clip_path
-from editor import preview, recent, theme
+from editor import preview, recent, theme, trouble
 from editor.cue_player import CuePlayer
 from editor.eleven import Eleven
 from editor.layout import Layout
 from editor.recording import Mics, Recording
 from editor.render_job import RenderJob
 from editor.still import Still, active, grab_final
+from editor.watch import Watch
 from editor.waves import Waves
 
 VIDEOS = [("Videos", "*.mp4 *.mkv *.mov *.m4v *.webm *.avi"), ("All files", "*.*")]
@@ -56,6 +57,7 @@ class Workspace(Layout):
         self.eleven = Eleven(model, post, self._voice_changed, self._ask_generate)
         self.cue_player = CuePlayer(self.embed, post, self._voice_changed)
         self.rec = Recording(model, post, self.after, self.after_cancel, self.cue_player, self._voice_changed)
+        self.rec.on_lost = lambda: self.mics.want(again=True)
         self.waves = Waves(post, self.timeline.wave_ready)
         self.timeline.wave = self.waves.get
         src = model.source
@@ -68,6 +70,7 @@ class Workspace(Layout):
         self.t = self._on_frame(min(recent.position(src.path), max(model.total - 0.5, 0.0)))
         self.timeline.set_playhead(self.t)
         self._load_job = self.after(60, self._load_player)
+        self.watch = Watch(post, self.after, self.after_cancel, self._files, self._files_changed)
 
     # ---- player ----------------------------------------------------------------------------------------------
     def _load_player(self):
@@ -75,7 +78,8 @@ class Workspace(Layout):
         try:
             self.embed.start(("--video-rotate=no",))          # editor/preview.fit does it, per clip
         except OSError as exc:
-            self.toast(f"The player could not be started: {exc}")
+            self.model.notices.append(f"The player could not be started. {self.explain(exc)}")      # stays until it is read
+            self.page.sync()
             return
         self._push()
         self.player.start()
@@ -117,13 +121,20 @@ class Workspace(Layout):
         m = self.model
         if not m.seq.items:
             return ""
-        return self.live.graph(cs.player_overlays(m.spec, m.seq), m.seq.player_length, preview.fit(m.seq))
+        try:
+            return self.live.graph(cs.player_overlays(m.spec, m.seq), m.seq.player_length, preview.fit(m.seq))
+        except OSError as exc:                            # the pictures of the texts are written to the disk
+            self.toast(f"The overlays cannot be shown: {self.explain(exc)}")
+            return preview.fit(m.seq)
+
+    def explain(self, error) -> str:
+        return trouble.explain(error, os.path.dirname(self.model.video or ""))
 
     def _make_row(self) -> tuple[str, int]:
         try:
             return preview.row(self.model.seq, self.live.folder)
         except (RenderError, OSError) as exc:
-            self.toast(f"The clips cannot be shown: {exc}")
+            self.toast(f"The clips cannot be shown: {self.explain(exc)}")
             return "", 1
 
     def _push_soon(self):
@@ -186,6 +197,18 @@ class Workspace(Layout):
     def _follow_waves(self):
         m = self.model
         self.waves.follow(m.video, [m.media[p.clip.file] for p in m.seq.items], m.writable and not cs.is_default_edit(m.spec))
+
+    def _files(self) -> tuple[set[str], set[str]]:
+        m = self.model
+        cues = {clip_path(c, m.spec["voice"], m.home) for c in m.rows("voice")}
+        images = {os.path.abspath(fx["path"]) for fx in m.rows("overlay") if fx.get("path")}
+        return {x.path for x in m.media.values()}, {p for p in cues | images if p}
+
+    def _files_changed(self, gone: set[str], back: dict):
+        self.model.files_changed(gone, back)
+        names = sorted(os.path.basename(p) for p in gone)
+        if names:
+            self.toast(f"{names[0]}{f' and {len(names) - 1} more' if len(names) > 1 else ''} is gone. The Project page (Esc) says what to do.")
 
     def _selected(self):
         self._sync_still()
@@ -356,6 +379,10 @@ class Workspace(Layout):
         self.end_move()
         self.cue_player.stop()
         self.page.commit()
+        if self.mics.names and self.mics.wanted and not self.mics.ready:
+            self.toast(f"“{self.mics.wanted}” was not found. Plug it in and try again, or choose another microphone.")
+            self.mics.want(again=True)               # it may be back
+            return
         start = self._cue_start(cid)
         why = self.rec.start(cid, self.mics.ready, self._seek_time(self.t if start is None else start))
         if why:
@@ -417,7 +444,7 @@ class Workspace(Layout):
             try:
                 m, why = probe_media(os.path.normpath(path)), ""
             except RenderError as exc:
-                m, why = None, str(exc)
+                m, why = None, trouble.explain(exc)
             self.post(lambda: done(m, why))
 
         def done(m, why):
@@ -543,19 +570,19 @@ class Workspace(Layout):
             self.show_selected()
 
     # ---- render -----------------------------------------------------------------------------------------------------------
-    def start_render(self):
+    def start_render(self, quality: str = "full"):
         if self.rec.busy:
             self.toast("Stop the recording first.")
             return
         self.page.commit()
         self.model.save_now()
-        self.job.start(self.model.video, self.model.spec)
+        self.job.start(self.model.video, self.model.spec, quality)
 
     def _render_changed(self):
         self.page.sync() if self.showing_render else None
         self.refresh_header()
         if not self.showing_render and self.job.state in ("done", "failed"):
-            self.toast("The render is finished." if self.job.state == "done" else "The render failed.")
+            self.toast(f"The {'render' if self.job.quality == 'full' else 'draft'} " + ("is finished." if self.job.state == "done" else "failed."))
 
     def play_result(self):
         try:
@@ -600,6 +627,7 @@ class Workspace(Layout):
         self.eleven.closed = True
         self.cue_player.close()
         self.waves.close()
+        self.watch.close()
         self.player.stop()
         recent.remember(self.model.video, self.t)
         self.model.on_change = self.model.on_select = self.model.on_saved = lambda: None

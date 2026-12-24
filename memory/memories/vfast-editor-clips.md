@@ -1,16 +1,16 @@
 ---
 name: vfast-editor-clips
-description: vfast Editor on a CapCut-like clip timeline (engine, window, arranging built, phases 4-7 done) - one Video track of clips on final time, split / delete / trim / reorder / copy / speed per clip / other files, copy to start for highlights; spec v2, sequence map, mpv EDL preview, render per clip with cache; phases 4-9, handoff to phase 8
+description: vfast Editor on a CapCut-like clip timeline (engine, window, arranging, finish built, phases 4-8 done) - one Video track of clips on final time, split / delete / trim / reorder / copy / speed per clip / other files, copy to start for highlights; spec v2, sequence map, mpv EDL preview, render per clip with cache; phases 4-9, handoff to phase 9
 metadata:
   type: project
   tier: T1
   created: 2026-12-23 14:47
-  updated: 2026-12-23 22:41
+  updated: 2026-12-24 06:30
 ---
 
 # vfast Editor on clips - plan
 
-Status: **phases 4 (trial), 5 (engine, a448b8c), 6 (window, 6a36ddc) and 7 (arranging, uncommitted) done. Next is phase 8.** Read "Phase 7 as built" and "Handoff to phase 8". Replaces the Remove / Speed-up tracks and the source-time axis of [[vfast-editor]]. That file stays valid for
+Status: **phases 4 (trial), 5 (engine, a448b8c), 6 (window, 6a36ddc), 7 (arranging, 8b397ad) and 8 (finish, uncommitted) done. Next is phase 9.** Read "Phase 8 as built" and "Handoff to phase 9". Replaces the Remove / Speed-up tracks and the source-time axis of [[vfast-editor]]. That file stays valid for
 the window, style, settings, voice, files on disk, packaging and "Rules of the run". Where the two differ, this one wins.
 
 ## Why
@@ -96,8 +96,8 @@ overlays, cues, recording, playing a cue, undo, autosave, warnings and Render on
 Speed-up buttons, Result view and the old engine files go. Largest phase.
 **7. Arranging - DONE, see "Phase 7 as built".** Reorder by dragging and Alt+arrows, several clips, copy / paste, Copy to start, Video... (other files), waveform (computed once in the background, kept in
 `<base>.edit/`), stacking order of overlays, scrolling while dragging. End-to-end: highlights + intro + recording, closed, reopened, rendered, measured.
-**8. Finish** ("Handoff to phase 8") = old phase 4 in [[vfast-editor]]: Draft 480p, keyboard, 760x520 and 1366x768, error screens, long recording.
-**9. Packaging** = old phase 5 there: zip.
+**8. Finish - DONE, see "Phase 8 as built"** = old phase 4 in [[vfast-editor]]: Draft 480p, keyboard, 760x520 and 1366x768, error screens, long recording.
+**9. Packaging** ("Handoff to phase 9") = old phase 5 there: zip.
 
 Each phase: backup first, new and all old tests pass, screenshots looked at, this file + todo + status updated, prompt for the next phase. Before phase 5: phase 3 should
 be click-tested and committed by the user, because phase 6 rebuilds the window it lives in.
@@ -236,7 +236,7 @@ tracks Video / Overlay / Voice on final time.
 **Known gaps:** the real microphone and ElevenLabs key not tried on the new window; not listened to; full 52 min recording not opened in the window; missing file and other sizes tested with a fake player only (inserting is phase 7);
 mpv's bar time (above).
 
-## Phase 7 as built (2026-12-23, uncommitted)
+## Phase 7 as built (2026-12-23, committed as 8b397ad)
 **Behaviour**
 - **Order:** drag the body of a clip (a small picture follows the mouse, a white mark shows where it goes; nothing moves until release; Esc cancels) or Alt+Left / Right. Shift+click adds or takes away one
   clip, the playhead stays. With several clips the page shows "N clips", their length, Copy to start, Delete clips. A plain click on one of them selects only that one.
@@ -275,7 +275,66 @@ mpv's bar time (above).
 **Known gaps:** not listened to; no real mouse; the 52 min recording not opened as a whole in the window; 3 or more rotations in one edit only tested with ffmpeg; at a moment between two frames of a slower
 file (25 in 30 fps) the preview can show the next frame, at most one frame of that file off (the render is right); two windows on the same video overwrite each other's edit.
 
-## Handoff to phase 8 (Finish)
+## Phase 8 as built (2026-12-24, uncommitted)
+**Behaviour**
+- **Draft 480p** beside Start on the Render page: `<base>_edit_draft.mp4`, own clip files (`draft-*`) and own voice file (`draft-voice-*`; it uses the full one when that fits, never replaces it).
+  A failed draft is tried again as a draft. The AAC of a draft uses `-aac_coder fast`.
+- **Older than the last edit:** a warning box on Render and on Done, "Render again" becomes the main button; Undo back to the rendered edit clears it. Also right after closing and reopening
+  (`<base>.edit/rendered.json` keeps a hash of the edit per result). A result without a note is compared by file time with the edit file.
+- **Keys:** no letter, arrow, Delete, Space, Alt+arrow or Ctrl+C / V edits the video while typing. Enter takes a value and ends typing (a refused value stays in the box), Esc ends typing first.
+  Ctrl+O no longer puts a line break into the text. While a block is dragged every key except Esc is ignored.
+- **Low windows** (under 620 px): less air, text boxes 44 px high, so Record, Start / Draft and the position fields are in reach at 760x520 without scrolling (Text page and a 3x clip still scroll).
+  A time cut in half at the right end of the ruler is not drawn. Render shows one length when nothing was shortened.
+- **Messages:** tools missing in bin/ (start screen with Look again, command line, while a video is open); disk full (header, render, take, ElevenLabs clip, overlays, waves clean up after themselves);
+  microphone that cannot be opened, stops, or gives nothing new for 4 s (the take up to there is kept, the list is read again), chosen one not plugged in; a file that goes away while open
+  (looked at every 2 s in a thread: clips black, warning on Project, no Start; all of it undone when the file is back), also the opened video itself.
+- **Two windows:** a question before opening (default No) and a note on Project. Known through a named Windows mutex, so nothing is left behind after a crash.
+- **Long clips are encoded in pieces of a minute** (`clip_render.pieces`, only for the clip files; edit, sound and timeline know nothing of it). Clips up to 90 s stay whole. Cuts stand at whole minutes of the
+  file, on its own frames, so trimming the start keeps all other pieces. Small change, so built instead of only proposed.
+
+**Files** (new: `editor/rendered.py`, `trouble.py`, `claim.py`, `watch.py`; tests `test_editor_finish.py`, `_window.py`, `_e2e.py`)
+- `trouble.explain(error, folder)` is the one place that turns an error into words. Shared with the old vfast: only `core/settings.py` (writes `.tmp`, then replaces, so a full disk does not empty the settings).
+
+**Different from the plan (the code is right)**
+- "Done" stays when a render ends while editing (as `test_render_pages` wants), with the warning under it.
+- The keyboard pass found two real faults: Ctrl+O in a text box (line break) and keys during a drag (Delete removed the clip under the mouse).
+- ffmpeg does not say "unplugged", only "I/O error", so the message asks whether it is plugged in. A disk that is nearly full (under 20 MB) counts as full, because programs often do not say why they failed.
+- Windows lets an inserted file be renamed while mpv has it open: the case is real and tested that way.
+- `aac_mf` not used: see the numbers; it is also missing on Windows N.
+
+**Measured** (52 min recording, copy, 1366x768, one text on it, through the window)
+| step | before (one encode) | now |
+|---|---|---|
+| open / player ready / waveform | - | 0.5 s / 2.2 s / 8.5 s |
+| draft, first | 660 s (picture 513, sound 147) | 317 s (262 + 54) |
+| draft after another text | the same 660 s | 61 s (1 of 52 pieces) |
+| draft after trimming the start | the same 660 s | 61 s (1 of 52 pieces) |
+| full, first | 1127 s (1016 + 111) | 986 s (870 + 116) |
+| full after another text | the same 1127 s | 134 s (18 + 116) |
+| untouched video (picture copied) | 165 s | not measured again |
+The first-render times "before" were taken while tests ran beside them; alone, pieces cost 2-4 % more time and 9-11 % more cache (5 min clip: 84.8 against 82-84 s full, 34.0 against 32.5 s draft).
+- Memory: ffmpeg 113 MB (draft) / 318 MB (full), mpv 217 MB, window 60-113 MB; ffmpeg + mpv together at most 524 MB. Longest stall of the window while rendering 0.54 s. Jump anywhere 0.11-0.17 s.
+- Result: 93,361 frames in both files, 3112.03 s; 13,800 frames over piece borders compared with the recording: worst 38.9 dB, none shifted.
+- Sound, 15 min at 192k: `aac` 30.6 s (29x, SDR 33 dB), `aac -aac_coder fast` 13.9 s (65x, 41 dB), `aac_mf` 9.6 s (94x, 32 dB). SDR is not what an ear hears, so the full render keeps `aac`; after listening it could
+  take `fast` too and save about 1 min per 52 min.
+- Draft and full from the same edit (`test_editor_finish_e2e`): every frame and the Blur on its 90 frames in both, full files untouched by the draft, after reopening "shows this edit already".
+- Tests: 676 (34 new), three parallel groups, 17 min: all OK. All files compile with Python 3.11.9; the four end-to-end files, `test_editor_finish` and `_window` also pass with it. Every page looked at in 760x520 and 1366 wide.
+
+**Known gaps:** not listened to; no real mouse, no real microphone pulled out, no disk really full (all simulated). Screen grabs show the player black (mpv with `--d3d11-flip=no` cannot be grabbed here, also outside
+the editor); what it shows was read from mpv itself. Sound is made anew in every render: now the largest part after a small change (54 s draft, 116 s full for 52 min).
+
+## Handoff to phase 9 (packaging)
+Commit phase 8 first (the user), after the click-test. Rules: "Rules of the run"; plan: "Packaging", both in [[vfast-editor]].
+- Onedir + zip, own spec (like `gui/recorder.spec`), entry `gui/editor_main.py`, icon, `gui/EDITOR_VERSION`, customtkinter data. `vfast.spec` and `recorder.spec` stay as they are.
+- `assets/mpv/vfast_clips.lua` must go in (and `vfast_ranges.lua` as long as `mpv_embed` names it). Without it the player never gets ready: seen when `gui/` ran without the folder beside it.
+- `core/paths.py` `get_bin_dir()` / `mpv_script_path()`: when frozen, first `bin/` and `assets/` beside the exe, then `sys._MEIPASS` as today, so `vfast.exe` and the recorder keep working.
+- `trouble.tools_text` names the folder of `get_bin_dir()`. Started inside the zip there is no `bin/`: say "Extract the zip first" there (exe in a temp folder, no `bin/` beside it).
+- `bin/` needs ffmpeg, ffprobe, mpv; no ffplay (188 MB), and `bin/models/rnnoise-general.rnnn`: every recorded take is cleaned with it (`core/voice_clean.py`).
+- Check in the frozen program: tests cannot run in it, so go through open, edit, record with lavfi only if possible, draft, full, reopen, and "Missing in the bin folder" by renaming the bin/ of the EXTRACTED copy.
+- `editor_main.py` takes a path on the command line ("Open with").
+- About 11-12 GB free on C: build and unpack one at a time, delete afterwards.
+
+## Handoff to phase 8 (Finish, done)
 Commit phase 7 first (the user), after the click-test. Rules: "Rules of the run" in [[vfast-editor]].
 - **Draft 480p**: the engine has it: `ClipRender(..., quality="draft")`, clip files `draft-<sig>.mp4`, and the clean-up only touches files of its own quality. The output name exists too
   (`<base>_edit_draft.mp4`, `edit_render.py`). Missing: the button on `inspector/render.py` and the choice in `RenderJob.start`.
@@ -363,6 +422,7 @@ correct the plan where it was wrong, then a "Handoff to phase 5". The user start
   not touched (`cut.py` and the Lua script stay for them).
 
 ## Change log
+- 2026-12-24 06:30: Phase 8 done: draft, old-result marks, keys, low windows, messages, two windows, cached pieces of long clips; numbers, handoff to phase 9.
 - 2026-12-23 22:41: Phase 7 done: arranging built and tested, differences, numbers, handoff to phase 8.
 - 2026-12-23 22:05: Python 3.11 syntax error in `clipspec.next_id` fixed; rule added.
 - 2026-12-23 21:11: Phase 6 done: window on clips, old engine removed, differences and numbers, handoff to phase 7. No left panel (user).

@@ -1,0 +1,66 @@
+"""Which edit a finished file shows. A note about it is kept in `<base>.edit/rendered.json`, so that is also known after the
+video was closed and opened again. No tkinter."""
+import hashlib
+import json
+import os
+
+from core import clipspec as cs
+from core.edit_render import default_output
+from core.sidecar import sidecar_path
+
+
+def _plain(x):
+    """10 and 10.0 are the same edit: what is read from the disk has floats where a click may have left a whole number."""
+    if isinstance(x, dict):
+        return {k: _plain(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_plain(v) for v in x]
+    return float(x) if isinstance(x, int) and not isinstance(x, bool) else x
+
+
+def signature(spec: dict) -> str:
+    clean = cs.sanitize_edit(spec)[0]
+    return hashlib.sha256(json.dumps(_plain({k: clean[k] for k in cs.EDITABLE}), sort_keys=True).encode("utf-8")).hexdigest()[:20]
+
+
+def _file(video: str) -> str:
+    return os.path.join(cs.work_dir(video), "rendered.json")
+
+
+def _notes(video: str) -> dict:
+    try:
+        with open(_file(video), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def note(video: str, spec: dict, output: str) -> None:
+    """`output` was just made from `spec`. Not worth an error: without the note the times of the files are compared."""
+    path = _file(video)
+    try:
+        st = os.stat(output)
+        rows = {**_notes(video), os.path.basename(output): {"edit": signature(spec), "size": st.st_size, "mtime": st.st_mtime}}
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(rows, f, indent=2)
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass
+
+
+def state(video: str, spec: dict, quality: str = "full") -> str:
+    """"none" (no file) | "current" (shows this edit) | "older" (than the last edit) | "unknown" """
+    out = default_output(video, quality)
+    try:
+        st = os.stat(out)
+    except OSError:
+        return "none"
+    row = _notes(video).get(os.path.basename(out))
+    if isinstance(row, dict) and row.get("size") == st.st_size and abs(float(row.get("mtime") or 0) - st.st_mtime) < 2:
+        return "current" if row.get("edit") == signature(spec) else "older"
+    try:                                                     # made by an earlier version, or by something else
+        return "older" if os.path.getmtime(sidecar_path(video, cs.EDIT)) > st.st_mtime else "unknown"
+    except OSError:
+        return "unknown"

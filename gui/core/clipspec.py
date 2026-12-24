@@ -379,7 +379,9 @@ def warnings_of(spec: dict, seq: Sequence, home: str, current: dict[str, dict] |
         used = [p.clip.id for p in seq.items if p.clip.file == f["id"]]
         if f["id"] != MAIN and not used:
             continue
-        if m is None or m.missing:
+        if f["id"] == MAIN and m is not None and m.missing:            # gone while it is open; the edit belongs to its place
+            out.append(Warn("file_missing", "", "", f"The video itself is gone. Put it back: {m.path}", "", MAIN))
+        elif m is None or m.missing:
             out.append(Warn("file_missing", "clips", used[0] if used else "", f"{name} is gone: {len(used)} clip"
                             f"{'s' if len(used) != 1 else ''} cannot be shown.", "Choose the file again", f["id"]))
         elif f["id"] in current:

@@ -24,6 +24,11 @@ class Page(ctk.CTkFrame):
         self.build()
 
     closable = True
+    BOX_H = (0, 0)                     # height of the text box (self.box) in a normal and in a low window
+
+    def squeeze(self):
+        if hasattr(self, "box"):
+            self.box.configure(height=self.BOX_H[self.ws.low])
 
     def build(self):
         pass
@@ -78,11 +83,16 @@ class Field(ctk.CTkFrame):
         self.entry = theme.entry(self, width)
         self.entry.pack()
         self._shown = None
-        self.entry.bind("<Return>", lambda e: self.commit())
+        self.entry.bind("<Return>", lambda e: self._entered())
         self.entry.bind("<FocusOut>", lambda e: self.commit())
         if live:
             self.entry.bind("<KeyRelease>", lambda e: self._live())
         self.sync()
+
+    def _entered(self):
+        """Enter also ends typing, so S, Space and Delete mean the video again. A value that was refused can be typed again."""
+        if self.commit():
+            self.winfo_toplevel().focus_set()
 
     @property
     def dirty(self) -> bool:

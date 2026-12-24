@@ -4,7 +4,7 @@ import tkinter as tk
 
 import customtkinter as ctk
 
-from editor import theme
+from editor import theme, trouble
 from editor.edit_timeline import EditTimeline
 from editor.inspector.clip import ClipPage, ClipsPage
 from editor.inspector.overlay import OverlayPage
@@ -16,12 +16,14 @@ from editor.stage import Stage
 
 PAGES = {"clips": ClipPage, "overlay": OverlayPage, "voice": CuePage}
 PANEL_W = 268
+LOW_H = 620               # a window lower than this gives the panel every pixel that is only air elsewhere
 
 
 class Layout(ctk.CTkFrame):
     """Only the arrangement and what shows the model; Workspace adds the player, saving and rendering."""
 
     moving = False            # an overlay is being moved on the still frame
+    low = False               # a low window: less air, shorter text boxes
 
     def __init__(self, parent, model, job):
         super().__init__(parent, fg_color=theme.BG, corner_radius=0)
@@ -40,11 +42,13 @@ class Layout(ctk.CTkFrame):
                                             scrollbar_button_color=theme.LINE, scrollbar_button_hover_color=theme.RAISED)
         self.panel.pack(side="left", fill="y", expand=True, padx=(8, 0), pady=6)
         self._build_bottom()
+        self.bind("<Configure>", self._sized, add="+")
 
     def _build_header(self):
         bar = ctk.CTkFrame(self, fg_color=theme.BG, corner_radius=0, height=46)
         bar.grid(row=0, column=0, columnspan=2, sticky="ew")
         bar.pack_propagate(False)
+        self.header = bar
         self.name = theme.label(bar, os.path.basename(self.model.video or ""), size=13, bold=True)
         self.name.pack(side="left", padx=(14, 10))
         self.render_button = theme.button(bar, "Render", self.show_render, "main", 76)
@@ -94,6 +98,17 @@ class Layout(ctk.CTkFrame):
         for kind in ("text", "blur", "image"):
             self.overlay_menu.add_command(label=kind.capitalize() + ("…" if kind == "image" else ""),
                                           command=lambda k=kind: self.add_overlay(k))
+
+    def _sized(self, event):
+        low = event.height < LOW_H * self._get_widget_scaling()
+        if event.widget is not self and event.widget is not self._canvas or low == self.low:
+            return
+        self.low = low
+        self.header.configure(height=38 if low else 46)
+        self.panel.pack(side="left", fill="y", expand=True, padx=(8, 0), pady=2 if low else 6)     # not pack_configure: that is its inside
+        self.timeline.pack_configure(pady=(0, 4) if low else (2, 8))
+        if self.page is not None:
+            self.page.squeeze()
 
     # ---- showing ------------------------------------------------------------------------------------------
     def _popup_menu(self):
@@ -155,12 +170,16 @@ class Layout(ctk.CTkFrame):
     def showing_render(self) -> bool:
         return isinstance(self.page, RenderPage)
 
+    def _disk_full(self) -> bool:
+        return trouble.is_full(self.model.session.save_error or "", os.path.dirname(self.model.video or ""))
+
     def refresh_header(self):
         m = self.model
         state = "read-only" if not m.writable else m.save_state
         text, color = {"saved": ("Saved", theme.MUTED), "saving": ("Saving…", theme.MUTED),
                        "read-only": ("Read-only folder: changes cannot be saved", theme.WARN_TEXT),
-                       "error": ("Not saved: the edit file cannot be written", theme.WARN_TEXT)}[state]
+                       "error": ("Not saved: the disk is full" if state == "error" and self._disk_full() else
+                                 "Not saved: the edit file cannot be written", theme.WARN_TEXT)}[state]
         self.saved.configure(text=text, text_color=color)
         if state == "error":
             self.retry.pack(side="left", padx=8)

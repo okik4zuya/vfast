@@ -7,6 +7,7 @@ called; the window redraws from the model, never the other way round. Blocks are
 import copy
 import os
 import uuid
+from dataclasses import replace
 
 from core import clipedit as ce
 from core import clipspec as cs
@@ -224,6 +225,18 @@ class EditModel:
         """Files changed on disk (a take, an image): warnings and lengths may be other ones."""
         self._derive()
         self.on_change()
+
+    def files_changed(self, gone: set[str], back: dict[str, Media | None]) -> None:
+        """While the video is open (editor/watch.py): clips of a file that is gone are black until it is there again."""
+        for k, m in list(self.media.items()):
+            if m.path in gone:
+                self.media[k] = replace(m, missing=True)
+            elif back.get(m.path) is not None:
+                self._know(k, back[m.path])
+        if cs.MAIN in self.media and back.get(self.source.path) is not None:
+            m = self.source = back[self.source.path]
+            self.session.current = fingerprint(m.path, m.duration, m.width, m.height) or self.session.current
+        self.refresh()
 
     # ---- blocks -------------------------------------------------------------------------------------------
     def rows(self, track: str) -> list[dict]:

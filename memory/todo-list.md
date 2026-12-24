@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-23 22:41
+  updated: 2026-12-24 06:30
 ---
 
 # vfast — To-Do
@@ -159,9 +159,10 @@ metadata:
 - [x] vfast Editor phase 6: clip timeline in the window, everything of phases 2-3 on it - see [[vfast-editor-clips]]
 - [x] vfast Editor phase 6: user commits it before phase 7 starts (6a36ddc) - see [[vfast-editor-clips]]
 - [x] vfast Editor phase 7: arranging (reorder, copy, Copy to start, other files, waveform) - see [[vfast-editor-clips]]
-- [ ] vfast Editor phase 7: user click-test (real mouse, listen to the result), then commit, before phase 8 starts - see [[vfast-editor-clips]]
-- [ ] vfast Editor phase 8: Draft, keyboard, small windows, error screens, long recording - see [[vfast-editor]]
-- [ ] vfast Editor phase 9: onedir build + zip, bin/ beside the exe - see [[vfast-editor]]
+- [x] vfast Editor phase 7: user commits it before phase 8 starts (8b397ad) - see [[vfast-editor-clips]]
+- [x] vfast Editor phase 8: Draft, old-result marks, keyboard, small windows, error screens, two windows, long recording, cached pieces - see [[vfast-editor-clips]]
+- [ ] vfast Editor phase 8: user click-test (real mouse and microphone, listen to draft and full), then commit, before phase 9 starts - see [[vfast-editor-clips]]
+- [ ] vfast Editor phase 9: onedir build + zip, bin/ beside the exe, vfast_clips.lua inside - see [[vfast-editor-clips]], [[vfast-editor]]
 - [x] gui/: embedded mpv mouse input — mpv's --wid window was WS_DISABLED; now enabled, click video = play/pause, OSC buttons/seekbar clickable, Tk keeps keyboard focus; real-click + 3 real-mpv tests - see [[cut-panel-mpv-embed]]
 - [x] Commit the embedded-mpv mouse fix (mpv_embed.py, mpv_ipc.py, tests/test_mpv_input.py) after the user tries it
 - [ ] gui/: user to try click-to-pause + OSC buttons in the real app (restart vfast first) on Cut/Trim/Overlay/Effects/Voiceover - see [[cut-panel-mpv-embed]]

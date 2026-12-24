@@ -7,7 +7,7 @@ from editor import recent, theme
 
 
 class StartScreen(ctk.CTkFrame):
-    def __init__(self, parent, on_browse, on_open, problem: str = "", can_open: bool = True):
+    def __init__(self, parent, on_browse, on_open, problem: str = "", can_open: bool = True, on_retry=None):
         super().__init__(parent, fg_color=theme.BG, corner_radius=0)
         self.on_open = on_open
         box = ctk.CTkFrame(self, fg_color="transparent")
@@ -24,6 +24,8 @@ class StartScreen(ctk.CTkFrame):
         self.list.pack(fill="x", pady=(8, 0))
         if can_open:
             self.refresh()
+        else:
+            theme.button(self.list, "Look again", on_retry, "soft").pack(anchor="w")
 
     def say(self, text: str):
         self.message.configure(text=text)

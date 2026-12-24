@@ -5,6 +5,7 @@ import threading
 
 from core.clip_render import ClipRender
 from core.edit_render import Result
+from editor import rendered
 
 
 class RenderJob:
@@ -13,6 +14,7 @@ class RenderJob:
     def __init__(self, post, on_change=lambda: None, render=ClipRender):
         self._post, self.on_change, self._render = post, on_change, render
         self.state = "idle"
+        self.quality = "full"                 # of the render that runs or ran last
         self.result: Result | None = None
         self.step, self.fractions = "picture", {"picture": 0.0, "voice": 0.0}
         self.stopping = False
@@ -29,13 +31,15 @@ class RenderJob:
         """Of the whole; the picture takes most of the time."""
         return int(100 * (0.8 * self.fractions["picture"] + 0.2 * self.fractions["voice"]))
 
-    def start(self, video: str, spec: dict) -> bool:
+    def start(self, video: str, spec: dict, quality: str = "full") -> bool:
+        """quality "draft": small and quick, into a file of its own; the full result and its clips are left alone."""
         if self.running:
             return False
+        self.quality, spec = quality, copy.deepcopy(spec)
         self.state, self.result, self.stopping, self._shown = "running", None, False, -1
         self.step, self.fractions = "picture", {"picture": 0.0, "voice": 0.0}
-        self._run = self._render(video, copy.deepcopy(spec), on_progress=self._progress)
-        self._thread = threading.Thread(target=self._work, args=(self._run,), daemon=True)
+        self._run = self._render(video, spec, on_progress=self._progress, **({} if quality == "full" else {"quality": quality}))
+        self._thread = threading.Thread(target=self._work, args=(self._run, video, copy.deepcopy(spec)), daemon=True)
         self._thread.start()
         self.on_change()
         return True
@@ -57,9 +61,11 @@ class RenderJob:
         if not self.running:
             self.state = "idle"
 
-    def _work(self, run):
+    def _work(self, run, video, spec):
         try:
             res = run.run()
+            if res.ok:
+                rendered.note(video, spec, res.output)
         except Exception as exc:                       # never leave the page on "Rendering"
             res = Result(error=f"{type(exc).__name__}: {exc}")
         self._post(lambda: self._finished(res))
