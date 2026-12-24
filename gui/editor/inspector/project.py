@@ -3,6 +3,7 @@ import os
 
 from editor import theme
 from editor.inspector.base import Page, Warnings
+from editor.inspector.clip import sound_of, sound_row
 from editor.inspector.voice import SOURCES, VoiceSetup, source_name
 from editor.version import VERSION
 
@@ -13,15 +14,19 @@ class ProjectPage(Page):
 
     def build(self):
         self.length, self.picture = self.value("Length"), self.value("Video")
+        self.all_sound = sound_row(self, lambda: self.model.all_clips, "Sound of all clips")
         self.setup = None
         self.hint = self.text("To take something out: Split (S) where it begins and where it ends, then Delete. Drag the edge of a clip "
                               "to bring something back, drag a clip to put it elsewhere. New things are added at the playhead.")
+        self.more = theme.button(self, "Add videos at the end…", lambda: self.ws.add_video(end=True), "soft")
+        self.more.pack(fill="x", pady=(10, 2))
         self.warnings = Warnings(self, None)
 
     def sync(self):
         m = self.model
         src, before, after = m.source, theme.clock(m.source.duration), theme.clock(m.total)
         self.length.configure(text=before if before == after else f"{before}  →  {after}")
+        self.all_sound.set(sound_of(m, m.all_clips))
         self.picture.configure(text=f"{src.width} × {src.height}, {float(src.fps):.4g} fps")
         cues, blocks = bool(m.rows("voice")), len(m.seq.items) > 1 or any(m.rows(t) for t in ("overlay", "voice"))
         if cues and self.setup is None:
@@ -41,7 +46,7 @@ class ProjectPage(Page):
         if blocks:
             self.hint.pack_forget()
         else:
-            self.hint.pack(fill="x", pady=2)
+            self.hint.pack(fill="x", pady=2, before=self.more)
         self.warnings.sync()
 
     def _set_source(self, name: str):
@@ -54,8 +59,8 @@ class ProjectPage(Page):
         super().commit()
 
 
-KEYS = (("Space", "Play / pause"), ("← / →", "5 s back / on"), ("Shift + ← / →", "1 s back / on"), ("Home / End", "First / last moment"),
-        ("S", "Split at the playhead"), ("Alt + ← / →", "Move the clip"),
+KEYS = (("Space", "Play / pause"), ("← / →", "5 s back / on"), ("Shift + ← / →", "1 s back / on"), (", / .", "One frame back / on"),
+        ("Home / End", "First / last moment"), ("S", "Split at the playhead"), ("Alt + ← / →", "Move the clip"),
         ("Ctrl + C / V", "Copy clips / paste here"),
         ("I / O", "Start / End of the block"), ("Delete", "Delete the block"), ("R", "Record the cue / stop"), ("Esc", "Select nothing"),
         ("Ctrl + Z / Y", "Undo / redo"), ("Ctrl + O", "Open video"), ("Ctrl + ,", "Settings"), ("F1", "This list"))

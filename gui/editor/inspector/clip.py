@@ -8,6 +8,19 @@ from editor import theme
 from editor.inspector.base import WRAP, BlockPage, Page
 
 
+def sound_row(page: Page, ids, name: str = "Sound"):
+    """Sound  On | Mute, of the clips ids()."""
+    pick = theme.choice(page.row(name), ["On", "Mute"], lambda v: page.model.set_mute(ids(), v == "Mute"))
+    pick.pack(side="right")
+    return pick
+
+
+def sound_of(model, ids: list[str]) -> str:
+    """"" = some this way, some that."""
+    kinds = {model.seq[i].clip.mute for i in ids}
+    return "" if len(kinds) != 1 else "Mute" if True in kinds else "On"
+
+
 class ClipPage(BlockPage):
     SPEEDS = ["1x", "2x", "3x", "4x", "6x"]
 
@@ -27,6 +40,7 @@ class ClipPage(BlockPage):
         self.field(r, lambda: f"{self.data.get('speed', 1):g}", self._set_speed, 54).pack(side="right")
         self.speed = theme.choice(self, self.SPEEDS, lambda v: self._set_speed(v))
         self.speed.pack(fill="x", pady=(2, 0))
+        self.mute = sound_row(self, lambda: [self.row_id])
         self.quiet = theme.label(self, "Sound of all sped-up clips", muted=True)
         self.sound = theme.choice(self, ["Mute", "Keep"], lambda v: self.model.change(fast_audio=v.lower()))
         self.start = theme.button(self, "Copy to start", self.ws.copy_to_start, "soft")
@@ -75,7 +89,8 @@ class ClipPage(BlockPage):
         self.sound.set(m.spec["fast_audio"].capitalize())
         for w in (self.quiet, self.sound):
             w.pack_forget()
-        if c.speed != 1:
+        self.mute.set(sound_of(m, [self.row_id]))
+        if c.speed != 1 and not c.mute:
             self.quiet.pack(fill="x", pady=(10, 2), before=self.start)
             self.sound.pack(fill="x", before=self.start)
         self.low.pack_configure(pady=(6, 0))
@@ -86,6 +101,7 @@ class ClipsPage(Page):
 
     def build(self):
         self.length = self.value("Length together")
+        self.mute = sound_row(self, lambda: self.model.selected_clips)
         self.text("Drag one of them to move them all. Shift+click adds a clip or takes it out.")
         theme.button(self, "Copy to start", self.ws.copy_to_start, "soft").pack(fill="x", pady=(10, 0))
         theme.button(self, "Delete clips", self.ws.delete_selected, "danger").pack(anchor="w", pady=(6, 0))
@@ -93,4 +109,5 @@ class ClipsPage(Page):
     def sync(self):
         m, ids = self.model, self.model.selected_clips
         self.title.configure(text=f"{len(ids)} clips")
+        self.mute.set(sound_of(m, ids))
         self.length.configure(text=theme.clock(sum(b - a for i in ids for a, b in m.spans("clips", i))))

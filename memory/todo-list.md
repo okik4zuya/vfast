@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-24 06:30
+  updated: 2026-12-24 09:27
 ---
 
 # vfast — To-Do
@@ -161,7 +161,12 @@ metadata:
 - [x] vfast Editor phase 7: arranging (reorder, copy, Copy to start, other files, waveform) - see [[vfast-editor-clips]]
 - [x] vfast Editor phase 7: user commits it before phase 8 starts (8b397ad) - see [[vfast-editor-clips]]
 - [x] vfast Editor phase 8: Draft, old-result marks, keyboard, small windows, error screens, two windows, long recording, cached pieces - see [[vfast-editor-clips]]
-- [ ] vfast Editor phase 8: user click-test (real mouse and microphone, listen to draft and full), then commit, before phase 9 starts - see [[vfast-editor-clips]]
+- [x] vfast Editor phase 8: user commits it (7ff9bf3) - see [[vfast-editor-clips]]
+- [ ] vfast Editor phase 8: user click-test (real mouse and microphone, listen to draft and full) - see [[vfast-editor-clips]]
+- [ ] ON HOLD (user: plan only, not now) vfast Editor: edit the voice (trim, split, speed, fit, waveform), with it a narration file as a take - see [[vfast-editor-voice-edit]]
+- [x] vfast Editor small phase: merge several files at once, each clip as a file, mute per clip / all, one frame back / on with , and . - see [[vfast-editor-merge-split-audio]]
+- [ ] vfast Editor small phase: user click-test (several files, hold down , and ., mute, files per clip), then commit - see [[vfast-editor-merge-split-audio]]
+- [ ] vfast Editor: zen mode, first a throw-away trial (pointer over mpv, its controls, frames on top), then build - see [[vfast-editor-zen-mode]]
 - [ ] vfast Editor phase 9: onedir build + zip, bin/ beside the exe, vfast_clips.lua inside - see [[vfast-editor-clips]], [[vfast-editor]]
 - [x] gui/: embedded mpv mouse input — mpv's --wid window was WS_DISABLED; now enabled, click video = play/pause, OSC buttons/seekbar clickable, Tk keeps keyboard focus; real-click + 3 real-mpv tests - see [[cut-panel-mpv-embed]]
 - [x] Commit the embedded-mpv mouse fix (mpv_embed.py, mpv_ipc.py, tests/test_mpv_input.py) after the user tries it

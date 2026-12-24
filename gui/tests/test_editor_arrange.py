@@ -35,7 +35,7 @@ class CopyAndPaste(unittest.TestCase):
         what = ce.take(spec, seq(spec), ["v2"])
         gone = ce.delete(spec, seq(spec), ["v2"]).spec
         self.assertEqual([f["id"] for f in gone["files"]], ["m1"])
-        other = ce.insert(gone, seq(gone), MEDIA["m3"], 0).spec                  # takes the id m2
+        other = ce.insert(gone, seq(gone), [MEDIA["m3"]], 0).spec                  # takes the id m2
         media = {"m1": A, "m2": MEDIA["m3"]}
         res = ce.paste(other, seq(other, media), what, 5.0)
         self.assertEqual((res.overlays, res.files), (1, {"m3": "m2"}))
@@ -58,9 +58,9 @@ class CopyAndPaste(unittest.TestCase):
     def test_on_the_last_frame_it_goes_behind_the_video(self):
         spec = edit(("m1", 0, 10))
         for t in (10, 10 - 1 / 30):
-            self.assertEqual(ids(ce.insert(spec, seq(spec), B, t).spec), ["v1", "v2"])
-        self.assertEqual(len(ce.insert(spec, seq(spec), B, 10 - 2 / 30).spec["clips"]), 3)
-        self.assertEqual(ids(ce.insert(spec, seq(spec), B, 0).spec), ["v2", "v1"])
+            self.assertEqual(ids(ce.insert(spec, seq(spec), [B], t).spec), ["v1", "v2"])
+        self.assertEqual(len(ce.insert(spec, seq(spec), [B], 10 - 2 / 30).spec["clips"]), 3)
+        self.assertEqual(ids(ce.insert(spec, seq(spec), [B], 0).spec), ["v2", "v1"])
 
     def test_too_many_overlays_are_counted(self):
         spec = edit(("m1", 0, 10))
@@ -200,12 +200,12 @@ class Arranging(tem.Model):
         media = Media(other, 10, 640, 480, Fraction(25), "h264", True)
         with mock.patch("editor.model.probe_media", side_effect=AssertionError("probed in the window's thread")):
             self.assertFalse(m.can_paste)
-            m.insert(media, 100)
+            m.insert([media], 100)
             self.assertEqual((m.total, m.selected_clips), (110, ["v2"]))
             self.assertEqual(m.copy_clips(), 1)
             m.delete_clips(["v2"])
             self.assertEqual(len(m.spec["files"]), 1)
-            m.insert(replace(media, path=self.video.replace("a.mp4", "c.mp4"), duration=5.0), 0)
+            m.insert([replace(media, path=self.video.replace("a.mp4", "c.mp4"), duration=5.0)], 0)
             res = m.paste(5)
             self.assertEqual([(c[1], c[2]) for c in self.clips()], [(0, 5), (0, 10), (0, 100)])
             self.assertEqual(m.media[m.row("clips", res.ids[0])["file"]].path, other)

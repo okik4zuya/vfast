@@ -5,15 +5,17 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-24 06:30
+  updated: 2026-12-24 09:27
 ---
 
 # vfast — Status
 
 ## Current state
 
-**2026-12-24 06:30. HEAD 8b397ad, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.**
-- **vfast Editor 0.1.0: phases 1-7 committed; phase 8 (Finish) built and tested, uncommitted**: Draft 480p, marks for an old result, keyboard and low-window pass, messages for missing tools / microphone / full disk / lost files / second window, long clips cached in pieces of a minute (52 min: a small change 61 s draft, 134 s full). Waits for the user's click-test and commit. Next: phase 9 (packaging) in a new session, handoff written - [[vfast-editor-clips]].
+**2026-12-24 09:27. HEAD 7ff9bf3, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.**
+- **vfast Editor 0.1.0: phases 1-8 committed (8 = Finish, 7ff9bf3)**: Draft 480p, marks for an old result, keyboard and low-window pass, messages for missing tools / microphone / full disk / lost files / second window, long clips cached in pieces of a minute (52 min: a small change 61 s draft, 134 s full). Click-test by the user open. Packaging (phase 9) not started, handoff written - [[vfast-editor-clips]].
+- **Small phase built, NOT COMMITTED:** several files at once, each clip as a file, mute, frame steps - [[vfast-editor-merge-split-audio]]. All 676 old tests (two needed a rerun alone: focus, timing) and 20 new ones pass; user click-test open.
+- To build next, in this order: [[vfast-editor-zen-mode]], packaging. Put off, plan only: [[vfast-editor-voice-edit]].
 - Trim / Cut on the new timeline, not click-tested by the user - [[timeline-migration]].
 - Waiting for the user: TTS route [[voiceover-engines]], speed-up phase 3 [[cut-speed-ranges]], listening [[denoise-voice-presets]].
 - Open click-tests and rebuilds - [[todo-list]].

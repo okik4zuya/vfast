@@ -64,6 +64,7 @@ class Clip:
     start: float                 # "in" of the spec: file time
     end: float                   # "out"
     speed: float = 1.0
+    mute: bool = False           # its own sound is not heard
 
 
 @dataclass(frozen=True)

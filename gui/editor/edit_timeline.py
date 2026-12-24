@@ -35,7 +35,7 @@ def block_label(model: EditModel, track: str, row: dict, span) -> str:
     if track == "clips":
         clip = model.seq[row["id"]].clip
         other = "" if clip.file == MAIN else os.path.splitext(os.path.basename(model.media[clip.file].path))[0].replace(" · ", " ")
-        name = (other or model.name(track, row["id"])) + ("" if clip.speed == 1 else f"  {clip.speed:g}x")
+        name = (other or model.name(track, row["id"])) + ("" if clip.speed == 1 else f"  {clip.speed:g}x") + ("  muted" if clip.mute else "")
         return f"{name} · {length_text(span[1] - span[0])}"
     if track == "voice":
         words = " ".join(str(row.get("text") or "").split())
@@ -173,7 +173,7 @@ class EditTimeline(TimelineView):
         clip = m.seq[it.key[1]].clip
         data = self.wave(m.media.get(clip.file))
         a, b = max(x1 + 1, 0.0), min(x2 - 1, float(self.vp.width))
-        if not data or b - a < 6 or (clip.speed != 1 and m.spec["fast_audio"] == "mute"):
+        if not data or b - a < 6 or clip.mute or (clip.speed != 1 and m.spec["fast_audio"] == "mute"):
             return
         start = clip.start
         if self._trim is not None and self._drag and self._drag["index"] == i and self._trim[0] == "in":

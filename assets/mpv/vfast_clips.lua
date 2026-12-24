@@ -1,8 +1,9 @@
 -- vfast_clips.lua - the player of vfast Editor: speed per clip, and the clock of the finished video.
 --
 -- mpv plays the clips one after another at 1x (an EDL). Python (editor/clip_embed.py) sends ONE message:
---   script-message vfast-state '{"rev":N,"segs":[[start,end,speed,final start],...],"length":T,"audio":"mute"|"keep"}'
+--   script-message vfast-state '{"rev":N,"segs":[[start,end,speed,final start,mute],...],"length":T,"audio":"mute"|"keep"}'
 -- start / end are player seconds, "final start" is where the clip begins in the finished video, "length" how long that is.
+-- "mute" is only there (true) for a clip without its own sound.
 -- While a clip with a speed plays, the player runs at that speed (without sound unless audio is "keep"); the user's own
 -- speed and mute come back after it. The message number is published as user-data/vfast/rev once it is applied.
 
@@ -26,15 +27,27 @@ local function clip_at(t)
   return st.segs[lo]
 end
 
-local function restore()
+local function own_speed()
   if applied ~= nil then
     mp.set_property_number("speed", user_speed)
     applied, user_speed = nil, nil
   end
+end
+
+local function own_sound()
   if user_mute ~= nil then
     mp.set_property_bool("mute", user_mute)
     user_mute = nil
   end
+end
+
+local function restore()
+  own_speed()
+  own_sound()
+end
+
+local function silent(seg)
+  return seg[5] == true or (seg[3] ~= 1 and st.audio ~= "keep")
 end
 
 local function clock(t)
@@ -55,9 +68,9 @@ local function draw(t, seg)
     local fs = math.max(12, math.floor(h * 0.045 + 0.5))
     local head = "@bord" .. math.max(2, math.floor(fs / 9)) .. "@shad0@1c&HFFFFFF&@3c&H000000&}"
     lines[1] = ass(string.format("{@an7@pos(%d,%d)@fs%d", 8, 6, fs) .. head) .. clock(now) .. " / " .. clock(st.length)
-    if seg[3] ~= 1 then
-      local note = string.format("%gx", seg[3])
-      if st.audio ~= "keep" then note = note .. ", no sound" end
+    if seg[3] ~= 1 or silent(seg) then
+      local note = seg[3] ~= 1 and string.format("%gx", seg[3]) or ""
+      if silent(seg) then note = note .. (note ~= "" and ", " or "") .. "no sound" end
       lines[2] = ass(string.format("{@an9@pos(%d,%d)@b1@fs%d", w - 8, 6, fs) .. head) .. note
     end
   end
@@ -77,16 +90,20 @@ local function on_pos(_, t)
   local seg = t and clip_at(t) or nil
   draw(t, seg)
   if t == nil then return end
-  if not seg or seg[3] == 1 then
+  if not seg then
     restore()
     return
   end
-  if applied ~= seg[3] then
+  if seg[3] == 1 then
+    own_speed()
+  elseif applied ~= seg[3] then
     if applied == nil then user_speed = mp.get_property_number("speed", 1) end
     applied = seg[3]
     mp.set_property_number("speed", applied)
   end
-  if st.audio ~= "keep" and user_mute == nil and not mp.get_property_bool("mute", false) then
+  if not silent(seg) then
+    own_sound()
+  elseif user_mute == nil and not mp.get_property_bool("mute", false) then
     user_mute = false
     mp.set_property_bool("mute", true)
   end

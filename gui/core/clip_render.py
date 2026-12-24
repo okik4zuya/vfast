@@ -297,6 +297,7 @@ class SoundRun:
     speed: float
     first: int                   # samples of the finished sound
     last: int
+    mute: bool = False
 
 
 def sound_runs(seq: Sequence, rate: int) -> list[SoundRun]:
@@ -306,10 +307,10 @@ def sound_runs(seq: Sequence, rate: int) -> list[SoundRun]:
         c = p.clip
         a, b = (round(k * rate / seq.fps) for k in (p.out, p.out + p.n))
         last = runs[-1] if runs else None
-        if last and whole and (last.file, last.speed) == (c.file, c.speed) and abs(last.end - c.start) < 1e-4:
+        if last and whole and (last.file, last.speed, last.mute) == (c.file, c.speed, c.mute) and abs(last.end - c.start) < 1e-4:
             runs[-1] = replace(last, end=c.end, last=b)
         else:
-            runs.append(SoundRun(c.file, c.start, c.end, c.speed, a, b))
+            runs.append(SoundRun(c.file, c.start, c.end, c.speed, a, b, c.mute))
         whole = abs(p.n * c.speed / float(seq.fps) - p.length) < 1e-3
     return runs
 
@@ -340,6 +341,7 @@ class ClipRender(er.Render):
         self._tell = on_progress
         self._share = (0.0, 0.0)             # of the picture: done before this clip, this clip
         self._helper = None
+        self._voice_folder = None            # None = kept beside the clip files, for the next render
 
     def _relay(self, step: str, fraction: float):
         if step == "clip":
@@ -363,33 +365,41 @@ class ClipRender(er.Render):
         return self._res
 
     def _run(self, _res):
-        res = self._res
-        media = load_media(self.video, self.spec)
-        seq = cs.sequence_of(self.spec, media)
+        seq = cs.sequence_of(self.spec, load_media(self.video, self.spec))
         if not seq.items:
             raise RenderError("everything is removed: there is nothing to render")
-        for p in seq.items:
-            m = media[p.clip.file]
-            if m.missing:
-                raise RenderError(f"a file of this edit is gone: {m.path}")
-            if os.path.normcase(os.path.abspath(self.output)) == os.path.normcase(os.path.abspath(m.path)):
-                raise RenderError("the output must not be a file that is used in the edit")
+        self._usable(seq, seq.items, [self.output])
         with tempfile.TemporaryDirectory(prefix="vfast-editor-render-", ignore_cleanup_errors=True) as tmp:
-            if untouched(self.spec, seq, self.quality):
-                picture, res.picture, files = ["-i", os.path.abspath(self.video)], "copied", None
-            else:
-                files = self._clips(seq, tmp, res)
-                with open(os.path.join(tmp, "clips.txt"), "w", encoding="utf-8") as f:
-                    f.writelines("file '{}'\n".format(path.replace(os.sep, "/").replace("'", "'\\''")) for path in files)
-                picture = ["-f", "concat", "-safe", "0", "-i", "clips.txt"]
-            self.on_progress("picture", 1.0)
-            self._finish(seq, picture, files is not None, tmp, res)
+            files = self._make(seq, tmp, self._res)
         if files is not None:
             self._tidy({os.path.basename(p) for p in files})
         for name in os.listdir(cs.work_dir(self.video)):          # big files of the first version, of no use any more
             if re.fullmatch(r"(picture|draft)-[0-9a-f]{16}\.mp4", name):
                 _remove(os.path.join(cs.work_dir(self.video), name))
         self.on_progress("voice", 1.0)
+
+    @staticmethod
+    def _usable(seq: Sequence, items: list[Placed], outputs: list[str]):
+        def key(path):
+            return os.path.normcase(os.path.abspath(path))
+        for p in items:
+            if seq.media[p.clip.file].missing:
+                raise RenderError(f"a file of this edit is gone: {seq.media[p.clip.file].path}")
+        if {key(p) for p in outputs} & {key(seq.media[p.clip.file].path) for p in seq.items}:
+            raise RenderError("the output must not be a file that is used in the edit")
+
+    def _make(self, seq: Sequence, tmp: str, res: ClipResult) -> list[str] | None:
+        """self.spec -> self.output. The clip files it is made of; None = the source's own picture."""
+        if untouched(self.spec, seq, self.quality):
+            picture, res.picture, files = ["-i", os.path.abspath(self.video)], "copied", None
+        else:
+            files = self._clips(seq, tmp, res)
+            with open(os.path.join(tmp, "clips.txt"), "w", encoding="utf-8") as f:
+                f.writelines("file '{}'\n".format(path.replace(os.sep, "/").replace("'", "'\\''")) for path in files)
+            picture = ["-f", "concat", "-safe", "0", "-i", "clips.txt"]
+        self.on_progress("picture", 1.0)
+        self._finish(seq, picture, files is not None, tmp, res)
+        return files
 
     # ---- step 1 -------------------------------------------------------------------------------------------------
     def _clips(self, seq: Sequence, tmp: str, res: ClipResult) -> list[str]:
@@ -449,12 +459,13 @@ class ClipRender(er.Render):
         total, home = seq.length, cs.voice_home(self.video)
         plan = vo.mix_plan(cs.voice_out(self.spec, seq), home, total)
         cues = cs.ordered_cues(self.spec, seq)
-        res.skipped = tuple(f"Cue {i + 1}: {cs.cue_problem(cues[i], seq) or why}" for i, why in plan.skipped)
+        if self._voice_folder is None:
+            res.skipped = tuple(f"Cue {i + 1}: {cs.cue_problem(cues[i], seq) or why}" for i, why in plan.skipped)
         if not plan.placements:
             return None, []
         sig = hashlib.sha256(f"{vo.preview_signature(plan.placements, total)}|{rate}".encode()).hexdigest()[:16]
-        voice, own = os.path.join(cs.work_dir(self.video), f"voice-{sig}.flac"), "voice-"
-        if self.quality == "draft" and not os.path.isfile(voice):      # a draft uses that of the full render, but never replaces it
+        voice, own = os.path.join(self._voice_folder or cs.work_dir(self.video), f"voice-{sig}.flac"), "voice-"
+        if self._voice_folder is None and self.quality == "draft" and not os.path.isfile(voice):      # a draft uses that of the full render, but never replaces it
             voice, own = os.path.join(cs.work_dir(self.video), f"draft-voice-{sig}.flac"), "draft-voice-"
         if not os.path.isfile(voice):
             part = voice + ".part"
@@ -464,12 +475,12 @@ class ClipRender(er.Render):
                 os.replace(part, voice)
             finally:
                 _remove(part)
-        if self.quality != "draft" or own != "voice-":
+        if self._voice_folder is None and (self.quality != "draft" or own != "voice-"):
             self._keep_only(own, voice)
         return voice, plan.placements
 
     def _finish(self, seq: Sequence, picture: list[str], joined: bool, tmp: str, res: ClipResult):
-        used = [seq.media[p.clip.file] for p in seq.items]
+        used = [seq.media[p.clip.file] for p in seq.items if not p.clip.mute]        # all muted: a video without a sound track
         main, total = seq.media[cs.MAIN], seq.length
         original = any(m.has_audio for m in used)
         rate = main.rate if main.has_audio else next((m.rate for m in used if m.has_audio), 44100)
@@ -544,7 +555,7 @@ class ClipRender(er.Render):
         """The original sound of the whole edit as raw 16 bit stereo, exact to the sample."""
         for run in sound_runs(seq, rate):
             m, need = seq.media[run.file], (run.last - run.first) * SAMPLE
-            if m.has_audio and (run.speed == 1 or self.spec["fast_audio"] == "keep"):
+            if m.has_audio and not run.mute and (run.speed == 1 or self.spec["fast_audio"] == "keep"):
                 lead = min(LEAD, run.start)
                 cmd = [ffmpeg_path(), "-v", "error", "-nostdin", "-ss", f"{run.start - lead:.6f}",
                        "-t", f"{lead + run.end - run.start + 0.5:.6f}", "-i", os.path.abspath(m.path), "-map", "0:a:0", "-af",
@@ -572,6 +583,62 @@ class ClipRender(er.Render):
                 self._check()
                 yield bytes(min(1 << 17, need))
                 need -= min(1 << 17, need)
+
+
+def each_folder(video: str, quality: str = "full") -> str:
+    return f"{os.path.splitext(video)[0]}_clips{'_draft' if quality == 'draft' else ''}"
+
+
+def each_outputs(video: str, seq: Sequence, quality: str = "full") -> dict[str, str]:
+    """clip id -> its file: <base>_clips/<base>_01.mp4, ... numbered as on the timeline. A folder of their own: beside the video
+    there may be recordings with such names."""
+    folder, name = each_folder(video, quality), os.path.splitext(os.path.basename(video))[0]
+    digits = max(len(str(len(seq.items))), 2)
+    return {p.clip.id: os.path.join(folder, f"{name}_{k:0{digits}d}.mp4") for k, p in enumerate(seq.items, 1)}
+
+
+class EachRender(ClipRender):
+    """Every clip (or only `clips`) as a file of its own, with its overlays and the cues that start on it. The clip files are
+    those of the whole video, so one render helps the other. Result.outputs: the finished files, also after Stop or an error."""
+
+    def __init__(self, video: str, spec: dict, clips=(), quality: str = "full", on_progress=lambda step, fraction: None):
+        super().__init__(video, spec, each_folder(video, quality), quality, self._whole)
+        self._want, self._report = set(clips), on_progress
+        self._part = (0.0, 1.0)              # of all files: done before this one, this one
+
+    def _whole(self, step: str, fraction: float):
+        self._report(step, self._part[0] + self._part[1] * fraction)
+
+    def _run(self, _res):
+        whole, folder, res = self.spec, self.output, self._res
+        seq = cs.sequence_of(whole, load_media(self.video, whole))
+        items = [p for p in seq.items if not self._want or p.clip.id in self._want]
+        if not items:
+            raise RenderError("there is no clip to render")
+        outputs = each_outputs(self.video, seq, self.quality)
+        self._usable(seq, items, [outputs[p.clip.id] for p in items])
+        os.makedirs(folder, exist_ok=True)
+        cues, ids = cs.ordered_cues(whole, seq), {p.clip.id for p in items}
+        res.skipped = tuple(f"Cue {i + 1}: {cs.cue_problem(cues[i], seq) or why}" for i, why in vo.mix_plan(
+            cs.voice_out(whole, seq), cs.voice_home(self.video), seq.length).skipped if cues[i]["on"] in ids)
+        used, done, total = set(), 0, sum(p.n for p in items)
+        try:
+            for p in items:
+                self._part = (done / total, p.n / total)
+                rows = [c for c in cs.clip_rows(whole, seq.media[cs.MAIN]) if c["id"] == p.clip.id]
+                voice = dict(whole["voice"], cues=[c for c in whole["voice"]["cues"] if c["on"] == p.clip.id])
+                self.spec, self.output = dict(whole, clips=rows, voice=voice), outputs[p.clip.id]
+                with tempfile.TemporaryDirectory(prefix="vfast-editor-render-", ignore_cleanup_errors=True) as tmp:
+                    self._voice_folder = tmp
+                    files = self._make(cs.sequence_of(self.spec, seq.media), tmp, res)
+                self.on_progress("voice", 1.0)
+                used |= {os.path.basename(f) for f in files or []}
+                res.outputs.append(self.output)
+                done += p.n
+        finally:
+            self.spec, self.output, self._voice_folder = whole, folder, None
+        if len(items) == len(seq.items) and used:
+            self._tidy(used)
 
 
 def silence_file(folder: str, seconds: float) -> str:

@@ -54,7 +54,7 @@ class Arrange(base.WholeJob):
             self.fail(f"the player shows {seen[-1]}, not {n}")
 
     def add_video(self, path):
-        with mock.patch("editor.workspace.filedialog.askopenfilename", return_value=path):
+        with mock.patch("editor.workspace.filedialog.askopenfilenames", return_value=(path,)):
             self.press("Video…", self.win)
         n = len(self.win.ws.model.seq.items)
         yield from self.until(lambda: len(self.win.ws.model.seq.items) > n)

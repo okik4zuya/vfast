@@ -175,7 +175,7 @@ class Arrange(base.WindowBase):
 
     def add_video(self, m, t):
         self.go(t)
-        with mock.patch("editor.workspace.filedialog.askopenfilename", return_value=m.path), \
+        with mock.patch("editor.workspace.filedialog.askopenfilenames", return_value=(m.path,)), \
                 mock.patch("editor.workspace.probe_media", lambda path: m), \
                 mock.patch("editor.preview.silence_file", lambda folder, s: "silence.flac"):
             self.press("Video…", self.win)
@@ -207,12 +207,12 @@ class Arrange(base.WindowBase):
 
     def test_a_video_that_cannot_be_read(self):
         bad = os.path.join(self.dir, "broken.mp4")
-        with mock.patch("editor.workspace.filedialog.askopenfilename", return_value=bad), \
+        with mock.patch("editor.workspace.filedialog.askopenfilenames", return_value=(bad,)), \
                 mock.patch("editor.workspace.probe_media", self.probe):
             self.press("Video…", self.win)
             self.pump(0.2)
         self.assertIn("broken.mp4 cannot be used: no video", self.said())
-        with mock.patch("editor.workspace.filedialog.askopenfilename", return_value=""):
+        with mock.patch("editor.workspace.filedialog.askopenfilenames", return_value=""):
             self.press("Video…", self.win)
         self.assertEqual(self.m.total, 100)
 

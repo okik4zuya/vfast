@@ -149,7 +149,7 @@ class Keys(tw.WindowBase):
     def test_ctrl_o_makes_no_new_line(self):
         self.m.add("overlay", 30, "text")
         self.pump()
-        with mock.patch("editor.window.filedialog.askopenfilename", return_value="") as ask:
+        with mock.patch("editor.window.filedialog.askopenfilenames", return_value="") as ask:
             for seq in ("<Control-o>", "<Control-O>"):
                 self.key(seq, self.ws.page.box._textbox)
         self.assertEqual(ask.call_count, 2)
@@ -256,7 +256,7 @@ class WhenThingsGoWrong(tw.WindowBase):
             self.win.open_video(self.video)                                    # as from the command line
             self.pump(0.3)
             self.assertIsNone(self.win.ws)
-            with mock.patch("editor.window.filedialog.askopenfilename") as ask:
+            with mock.patch("editor.window.filedialog.askopenfilenames") as ask:
                 self.key("<Control-o>")
             ask.assert_not_called()
         self.press("Look again", self.win.start)
@@ -290,7 +290,7 @@ class WhenThingsGoWrong(tw.WindowBase):
         extra = os.path.join(self.dir, "more.mp4")
         open(extra, "w").close()
         self.open()
-        with mock.patch("editor.workspace.filedialog.askopenfilename", return_value=extra), \
+        with mock.patch("editor.workspace.filedialog.askopenfilenames", return_value=(extra,)), \
                 mock.patch("editor.workspace.probe_media", self.probe):
             self.go(20)
             self.press("Video…", self.win)

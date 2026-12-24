@@ -9,7 +9,7 @@ import os
 import subprocess
 import sys
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 
 from core import editspec
@@ -153,6 +153,7 @@ class Result:
     output: str = ""
     picture: str = ""            # made | reused | copied (no step 1 needed)
     skipped: tuple = ()          # voiceover.skipped_lines of cues without usable audio
+    outputs: list = field(default_factory=list)      # a file per clip: the finished ones (`output` is their folder)
 
 
 def default_output(video: str, quality: str = "full") -> str:

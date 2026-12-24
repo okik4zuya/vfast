@@ -27,16 +27,17 @@ class Change:
     changed: bool = True
     cues: int = 0                # delete: cues that lost their clip; copy: cues that were not copied
     overlays: int = 0            # delete: overlays that are gone; copy: overlays made
-    file: str = ""               # insert: the id of the file (its Media goes into the caller's table)
+    file: str = ""               # relink: the id of the file
     left: int = 0                # paste: overlays that did not fit into the edit any more
-    files: dict = field(default_factory=dict)        # paste: new file id -> its id in the Clipping
+    files: dict = field(default_factory=dict)        # new file id -> its id in the Clipping (paste), its place in the list (insert)
 
 
 def _start(spec: dict, seq: Sequence) -> dict:
     """A copy to work on, its clips written out."""
     new = _copy.deepcopy(spec)
     if new["clips"] is None:
-        new["clips"] = [{"id": p.clip.id, "file": p.clip.file, "in": p.clip.start, "out": p.clip.end, "speed": p.clip.speed}
+        new["clips"] = [{"id": p.clip.id, "file": p.clip.file, "in": p.clip.start, "out": p.clip.end, "speed": p.clip.speed,
+                         **({"mute": True} if p.clip.mute else {})}
                         for p in seq.items]
     return new
 
@@ -114,6 +115,17 @@ def set_speed(spec: dict, seq: Sequence, clip_id: str, speed: float) -> Change:
     new = _start(spec, seq)
     _row(new, clip_id)["speed"] = round(min(max(float(speed), cs.SPEED_MIN), cs.SPEED_MAX), 6)
     return Change(new, [clip_id])
+
+
+def set_mute(spec: dict, seq: Sequence, ids, mute: bool) -> Change:
+    """The clips' own sound off or on."""
+    new, ids = _start(spec, seq), [i for i in ids if i in seq and seq[i].clip.mute != mute]
+    for i in ids:
+        row = _row(new, i)
+        row.pop("mute", None)
+        if mute:
+            row["mute"] = True
+    return Change(new, ids) if ids else Change(spec, changed=False)
 
 
 def move(spec: dict, seq: Sequence, ids, index: int) -> Change:
@@ -201,19 +213,26 @@ def _stamp(m: Media) -> dict | None:
     return fingerprint(m.path, m.duration, m.width, m.height)
 
 
-def insert(spec: dict, seq: Sequence, m: Media, t: float) -> Change:
-    """The whole of another file as a clip at final second t. A file that is already in the edit is not listed twice."""
-    same = next((k for k, x in seq.media.items() if not x.missing and any(f["id"] == k for f in spec["files"])
-                 and os.path.normcase(os.path.abspath(x.path)) == os.path.normcase(os.path.abspath(m.path))), "")
-    if len(seq.items) + 1 >= cs.MAX_CLIPS:
+def insert(spec: dict, seq: Sequence, ms: list[Media], t: float) -> Change:
+    """The whole of other files, one after another, at final second t. A file that is already in the edit is not listed twice.
+    Change.files: id of a new file -> its place in `ms`."""
+    def key(path):
+        return os.path.normcase(os.path.abspath(path))
+    if not ms or len(seq.items) + len(ms) >= cs.MAX_CLIPS:
         return Change(spec, changed=False)
+    listed = {f["id"] for f in spec["files"]}
+    known = {key(x.path): k for k, x in seq.media.items() if not x.missing and k in listed}
     new, index = make_room(spec, seq, t)
-    fid = same or cs.next_id(new["files"], "files")
-    if not same:
-        new["files"].append({"id": fid, "path": cs.store_path(seq.media[cs.MAIN].path, m.path), "source": _stamp(m)})
-    clip = {"id": cs.next_id(new["clips"], "clips"), "file": fid, "in": 0.0, "out": m.end, "speed": 1.0}
-    new["clips"].insert(index, clip)
-    return Change(new, [clip["id"]], file=fid)
+    ids, brought = [], {}
+    for k, m in enumerate(ms):
+        fid = known.get(key(m.path))
+        if fid is None:
+            fid = known[key(m.path)] = cs.next_id(new["files"], "files")
+            new["files"].append({"id": fid, "path": cs.store_path(seq.media[cs.MAIN].path, m.path), "source": _stamp(m)})
+            brought[fid] = k
+        ids.append(cs.next_id(new["clips"], "clips"))
+        new["clips"].insert(index + k, {"id": ids[-1], "file": fid, "in": 0.0, "out": m.end, "speed": 1.0})
+    return Change(new, ids, files=brought)
 
 
 def relink(spec: dict, seq: Sequence, file_id: str, m: Media) -> Change:

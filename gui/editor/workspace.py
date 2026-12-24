@@ -2,8 +2,10 @@
 
 `self.t` and every time here are final seconds (the finished video); the player counts the clips at 1x (core/sequence.py)."""
 import os
+import re
 import subprocess
 import threading
+import time
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
@@ -29,6 +31,25 @@ from editor.waves import Waves
 VIDEOS = [("Videos", "*.mp4 *.mkv *.mov *.m4v *.webm *.avi"), ("All files", "*.*")]
 IMAGES = [("Images", "*.png *.jpg *.jpeg *.webp *.bmp"), ("All files", "*.*")]
 PUSH_MS = 120             # the preview follows a change this fast
+STEPS_S = 0.6             # s: frame steps this close together are counted here, the player is still on its way
+
+
+def by_name(paths) -> list[str]:
+    """What a dialog for several files gave, "part 2" before "part 10": Windows returns them in no useful order."""
+    def key(path):
+        return [(0, int(x), "") if x.isdecimal() else (1, 0, x) for x in re.split(r"(\d+)", os.path.basename(path).lower()) if x]
+    return sorted((os.path.normpath(p) for p in paths or ()), key=key)
+
+
+def read_videos(paths: list[str]) -> tuple[list, list[str]]:
+    """(what can be used, "name: why not" of the others). Slow: in a thread."""
+    good, bad = [], []
+    for path in paths:
+        try:
+            good.append(probe_media(path))
+        except RenderError as exc:
+            bad.append(f"{os.path.basename(path)} cannot be used: {trouble.explain(exc)}")
+    return good, bad
 
 
 def went_along(res: ce.Change) -> str:
@@ -48,6 +69,8 @@ class Workspace(Layout):
         self._push_job = self._load_job = self._voice_job = None
         self._row = self._graph = self._speeds = None     # what the player has
         self._seq = model.seq                 # the clips `t` belongs to
+        self._stepped = 0.0                   # when the last frame step was made
+        self.each = self.only = False         # Render page: a file per clip; only of the selected ones
         super().__init__(parent, model, RenderJob(post, self._render_changed))
         self.live = LiveOverlay()
         self.embed = self.stage.embed
@@ -105,6 +128,7 @@ class Workspace(Layout):
 
     def seek(self, t: float, final: bool = True):
         self.end_move()
+        self._stepped = 0.0
         if self.cue_player.cue:
             self.cue_player.stop(back=False)
         self.t = self._on_frame(min(t, self.model.total))
@@ -313,20 +337,42 @@ class Workspace(Layout):
         res = self.model.copy_to_start()
         self.toast(f"Copied to the start. {went_along(res)}" if res.changed else "There are too many clips.")
 
-    def add_video(self):
-        """The whole of another file at the playhead; it is trimmed there like every clip."""
-        self._ask_video("Add a video", self._insert)
+    def add_video(self, end: bool = False):
+        """The whole of other files at the playhead (or behind everything), in the order of their names; they are trimmed there
+        like every clip."""
+        paths = by_name(filedialog.askopenfilenames(parent=self.winfo_toplevel(), title="Add videos", filetypes=VIDEOS))
+        if paths:
+            self._read(lambda: read_videos(paths), lambda found: self._insert(*found, end))
 
-    def _insert(self, m):
+    def _insert(self, ms, bad, end: bool):
         def do(t):
-            res = self.model.insert(m, t)
+            res = self.model.insert(ms, t)
             if res.changed:
                 self.seek(self.model.span("clips", res.ids[0])[0])
-                self.toast("" if m.has_audio else f"{os.path.basename(m.path)} has no sound.")
+                quiet = [os.path.basename(m.path) for m in ms if not m.has_audio]
+                self.toast(" ".join([*bad[:1], *([f"{quiet[0]} has no sound."] if len(quiet) == 1 else
+                                                 [f"{len(quiet)} of them have no sound."] if quiet else [])]))
             else:
                 self.toast("There are too many clips.")
+        if not ms:
+            self.toast(bad[0])
+            return
         self.end_move()
-        self.with_playhead(do)
+        do(self.model.total) if end else self.with_playhead(do)
+
+    def join(self, ms, bad):
+        """Files opened together with this one stand behind it, unless it has an edit already: opening it again must not add
+        them twice."""
+        m, n = self.model, len(ms) + len(bad)
+        if not cs.is_default_edit(m.spec):
+            m.notices.append(f"{os.path.basename(m.video)} was edited before, so the other {'file was' if n == 1 else f'{n} files were'} not "
+                             "added. “Add videos at the end…” does that.")
+        else:
+            m.notices += bad
+            if ms and m.insert(ms, m.total).changed:
+                m.select(None)
+                self.toast(f"{len(ms) + 1} videos, one after another. Size and frame rate are those of {os.path.basename(m.video)}.")
+        self.page.sync()
 
     def undo(self):
         self.page.commit()
@@ -436,24 +482,17 @@ class Workspace(Layout):
     def _ask_video(self, title: str, use):
         """use(media) when the file can be read; that is found out in a thread."""
         path = filedialog.askopenfilename(parent=self.winfo_toplevel(), title=title, filetypes=VIDEOS)
-        if not path:
-            return
+        if path:
+            self._read(lambda: read_videos([os.path.normpath(path)]),
+                       lambda found: use(found[0][0]) if found[0] else self.toast(found[1][0]))
+
+    def _read(self, look, use):
+        """use(look()): look in a thread, use here, if the same video is still open."""
         video = self.model.video
 
         def work():
-            try:
-                m, why = probe_media(os.path.normpath(path)), ""
-            except RenderError as exc:
-                m, why = None, trouble.explain(exc)
-            self.post(lambda: done(m, why))
-
-        def done(m, why):
-            if self.model.video != video:
-                return
-            if m is None:
-                self.toast(f"{os.path.basename(path)} cannot be used: {why}")
-            else:
-                use(m)
+            found = look()
+            self.post(lambda: use(found) if self.model.video == video else None)
         threading.Thread(target=work, daemon=True).start()
 
     def discard(self, w):
@@ -538,6 +577,7 @@ class Workspace(Layout):
     # ---- keys (window.py calls these) ----------------------------------------------------------------------------------
     def play_pause(self):
         self.end_move()
+        self._stepped = 0.0
         if self.cue_player.cue:
             self.cue_player.stop()
             return
@@ -545,6 +585,7 @@ class Workspace(Layout):
 
     def step(self, seconds: float):
         self.end_move()
+        self._stepped = 0.0
         if self.cue_player.cue:
             self.cue_player.stop(back=False)
 
@@ -553,6 +594,21 @@ class Workspace(Layout):
             self.player.poller.jumped(self._seek_time(self.t))
             self.embed.seek_on(self._seek_time(self.t))
         self.with_playhead(go)
+
+    def step_frame(self, n: int):
+        """, and . : one frame of the finished video back / on, paused. Held down, the player shows as many as it can."""
+        self.end_move()
+        if self.cue_player.cue:
+            self.cue_player.stop(back=False)
+
+        def go(t):
+            self.t = self._on_frame(min(max(t + n * self.model.frame, 0.0), max(self.model.total - self.model.frame, 0.0)))
+            self._stepped = time.monotonic()
+            self.player.seek(self._seek_time(self.t), False)
+        if time.monotonic() - self._stepped < STEPS_S:       # the player may still be at an earlier step
+            go(self.t)
+        else:
+            self.with_playhead(go)
 
     def go_start(self):
         self.seek(0.0)
@@ -570,13 +626,13 @@ class Workspace(Layout):
             self.show_selected()
 
     # ---- render -----------------------------------------------------------------------------------------------------------
-    def start_render(self, quality: str = "full"):
+    def start_render(self, quality: str = "full", clips: list[str] | None = None):
         if self.rec.busy:
             self.toast("Stop the recording first.")
             return
         self.page.commit()
         self.model.save_now()
-        self.job.start(self.model.video, self.model.spec, quality)
+        self.job.start(self.model.video, self.model.spec, quality, clips)
 
     def _render_changed(self):
         self.page.sync() if self.showing_render else None
@@ -591,7 +647,8 @@ class Workspace(Layout):
             self.toast(f"The player could not be started: {exc}")
 
     def open_result_folder(self):
-        show_in_folder(self.job.result.output)
+        res = self.job.result
+        show_in_folder(res.outputs[0] if res.outputs else res.output)
 
     # ---- file ---------------------------------------------------------------------------------------------------------------
     def open_location(self):

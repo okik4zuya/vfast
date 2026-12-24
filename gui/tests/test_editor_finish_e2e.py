@@ -98,7 +98,7 @@ class Finish(e2e.WholeJob):
         e2e.ff("-i", self.video, "-t", "5", "-c", "copy", extra)
         ws.seek(10)
         yield from self.player_at(10)
-        with mock.patch("editor.workspace.filedialog.askopenfilename", return_value=extra):
+        with mock.patch("editor.workspace.filedialog.askopenfilenames", return_value=(extra,)):
             ws.add_video()
         yield from self.until(lambda: len(m.media) == 2)
         total = m.total

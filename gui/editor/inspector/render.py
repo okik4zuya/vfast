@@ -1,16 +1,22 @@
 """Render: ready, running, done, failed - all on one page of the panel."""
 import os
+import re
 
 import customtkinter as ctk
 
+from core import clipspec as cs
+from core.clip_render import each_folder, each_outputs
 from core.edit_render import default_output, log_file
 from editor import rendered, theme, trouble
 from editor.inspector.base import WRAP, Page, WarningBox
 
 
-def size_text(path: str) -> str:
+ONE, EACH = "One video", "Each clip as a file"
+
+
+def size_text(*paths: str) -> str:
     try:
-        n = os.path.getsize(path)
+        n = sum(os.path.getsize(p) for p in paths)
     except OSError:
         return ""
     return f"{n / 1e9:.2f} GB" if n >= 1e9 else f"{n / 1e6:.1f} MB"
@@ -22,6 +28,23 @@ class RenderPage(Page):
     def build(self):
         self.body, self._shown, self._bars = None, None, {}
 
+    @property
+    def clips(self) -> list[str] | None:
+        """The clips that become a file each; None = one video."""
+        m = self.model
+        if not self.ws.each or len(m.seq.items) < 2:
+            return None
+        return m.selected_clips if self.ws.only and m.selected_clips else m.all_clips
+
+    def _outputs(self, clips: list[str], quality: str) -> list[str]:
+        files = each_outputs(self.model.video, self.model.seq, quality)
+        return [files[i] for i in clips if i in files]
+
+    def _pick(self, **how):
+        for k, v in how.items():
+            setattr(self.ws, k, v)
+        self.sync()
+
     def sync(self):
         m, job = self.model, self.ws.job
         left_out = tuple(w.message for w in m.warnings if w.kind in ("incomplete", "overlay_hidden", "cue_lost", "cue_hidden", "audio_missing", "audio_stale"))
@@ -30,8 +53,12 @@ class RenderPage(Page):
         if job.running and self._shown and self._shown[:2] == (job.state, job.stopping):
             self._progress()
             return
-        files = () if job.running else tuple(rendered.state(m.video, m.spec, q) for q in ("full", "draft"))
-        state = (job.state, job.stopping, m.writable, gone, m.total, left_out, files)
+        clips = self.clips if job.state in ("idle", "stopped") else job.clips
+        files = () if job.running else tuple(rendered.state(m.video, m.spec, q) for q in ("full", "draft")) if clips is None else \
+            tuple(tuple(rendered.states(m.video, m.spec, self._outputs(clips, q))) for q in ("full", "draft"))
+        if clips is not None and job.state in ("idle", "stopped"):
+            left_out += tuple(cs.cues_cut(m.spec, m.seq, m.home, clips))
+        state = (job.state, job.stopping, m.writable, gone, m.total, left_out, files, clips and tuple(clips), len(m.selected_clips), len(m.seq.items))
         if state == self._shown:
             return
         self._shown = state
@@ -59,18 +86,20 @@ class RenderPage(Page):
         out = default_output(m.video)
         self.title.configure(text="Render")
         if self.ws.job.state == "stopped":
-            self._note("Stopped. No video was written.", muted=False)
+            self._note(f"Stopped. {self._finished()}", muted=False)
+        clips = self.clips
+        if len(m.seq.items) > 1:
+            pick = theme.choice(self.body, [ONE, EACH], lambda v: self._pick(each=v == EACH))
+            pick.set(ONE if clips is None else EACH)
+            pick.pack(fill="x", pady=(0, 6))
+        if clips is not None:
+            self._idle_each(clips, left_out)
+            return
         was, now = theme.clock(m.source.duration), theme.clock(m.total)
         self._pair("Length", now if was == now else f"{was}  →  {now}")
         self._pair("File", os.path.basename(out))
-        problem = "This folder is read-only: the video cannot be written here." if not m.writable else \
-            "Everything is removed: there is nothing to render." if not m.seq.items else self._shown[3]
-        if problem:
-            WarningBox(self.body, problem).pack(fill="x", pady=6)
+        if not self._can_start(left_out):
             return
-        if left_out:
-            WarningBox(self.body, "Will be left out:\n" + "\n".join(left_out[:5]) + ("\n…" if len(left_out) > 5 else "")).pack(
-                fill="x", pady=6)
         full, draft = self._shown[6]
         if full == "older":
             WarningBox(self.body, "This file is older than the last edit. Start makes it new; the old one will be replaced.").pack(fill="x", pady=6)
@@ -80,8 +109,65 @@ class RenderPage(Page):
         self._note({"none": "A draft is small and quick, to check the edit. It has its own file.", "unknown": "There is a draft already.",
                     "older": "The draft is older than the last edit.", "current": "The draft shows this edit."}[draft])
 
+    def _can_start(self, left_out) -> bool:
+        m = self.model
+        problem = "This folder is read-only: the video cannot be written here." if not m.writable else \
+            "Everything is removed: there is nothing to render." if not m.seq.items else self._shown[3]
+        if problem:
+            WarningBox(self.body, problem).pack(fill="x", pady=6)
+        elif left_out:
+            WarningBox(self.body, "Will be left out:\n" + "\n".join(left_out[:5]) + ("\n…" if len(left_out) > 5 else "")).pack(
+                fill="x", pady=6)
+        return not problem
+
+    def _idle_each(self, clips: list[str], left_out):
+        """A file per clip."""
+        m, n = self.model, len(clips)
+        whole, chosen = f"All {len(m.seq.items)}", f"Selected: {len(m.selected_clips)}"
+        if 0 < len(m.selected_clips) < len(m.seq.items):
+            pick = theme.choice(self.body, [whole, chosen], lambda v: self._pick(only=v == chosen))
+            pick.set(chosen if self.ws.only else whole)
+            pick.pack(fill="x", pady=(0, 6))
+        names = [os.path.basename(p) for p in self._outputs(clips, "full")]
+        self._pair("Files" if n > 1 else "File", names[0] if n == 1 else f"{names[0]}\n{'…' if n > 2 else 'and'} {names[-1]}")
+        self._pair("Folder", os.path.basename(each_folder(m.video)))
+        if not self._can_start(left_out):
+            return
+        full, draft = ([s for s in states if s != "none"] for states in self._shown[6])
+        there = "All of these files exist" if len(full) == n else f"{len(full)} of these files exist{'s' if len(full) == 1 else ''}"
+        if "older" in full:
+            WarningBox(self.body, f"{there} already, older than the last edit. Start replaces them.").pack(fill="x", pady=6)
+        elif full:
+            self._note(f"{there} already and will be replaced.")
+        old = self._left_over()
+        if old:
+            one = old == 1
+            self._note(f"{old} file{'' if one else 's'} of an earlier render belong{'s' if one else ''} to no clip now and stay{'s' if one else ''} in the folder.")
+        self._buttons(("Start", lambda: self.ws.start_render("full", clips), "main"),
+                      ("Draft 480p", lambda: self.ws.start_render("draft", clips), "soft"))
+        self._note("The drafts are older than the last edit." if "older" in draft else "Drafts are small and quick, and go into a folder of their own.")
+
+    def _left_over(self) -> int:
+        """Files of a render with more clips than there are now: they are told, never deleted."""
+        names = {os.path.basename(p) for p in self._outputs(self.model.all_clips, "full")}
+        base = re.escape(os.path.splitext(os.path.basename(self.model.video))[0])
+        try:
+            there = os.listdir(each_folder(self.model.video))
+        except OSError:
+            return 0
+        return sum(bool(re.fullmatch(base + r"_\d{2,}\.mp4", n)) and n not in names for n in there)
+
+    def _finished(self) -> str:
+        """After Stop or an error: what there is."""
+        res, clips = self.ws.job.result, self.ws.job.clips
+        if clips is None or not res.outputs:
+            return "No video was written."
+        return f"{len(res.outputs)} of {len(clips)} files were finished."
+
     def _running(self, _):
-        self.title.configure(text="Rendering" if self.ws.job.quality == "full" else "Rendering the draft")
+        full, clips = self.ws.job.quality == "full", self.ws.job.clips
+        self.title.configure(text=("Rendering" if full else "Rendering the draft") if clips is None else
+                             f"Rendering {len(clips)} {'file' if full else 'draft'}{'s' if len(clips) > 1 else ''}")
         self._bars = {}
         for step, name in (("picture", "1. Picture"), ("voice", "2. Sound")):
             r = self.row(name, self.body)
@@ -105,24 +191,28 @@ class RenderPage(Page):
 
     def _done(self, _):
         res, full = self.ws.job.result, self.ws.job.quality == "full"
-        older = self._shown[6][0 if full else 1] == "older"
-        self.title.configure(text="Done" if full else "Draft done")
-        self._pair("File", os.path.basename(res.output))
-        self._pair("Size", size_text(res.output))
+        each, state = self.ws.job.clips is not None, self._shown[6][0 if full else 1]
+        older = "older" in state if each else state == "older"
+        self.title.configure(text="Done" if full else "Drafts done" if each else "Draft done")
+        if each:
+            self._pair("Files", str(len(res.outputs)))
+        self._pair("Folder" if each else "File", os.path.basename(res.output))
+        self._pair("Size", size_text(*(res.outputs if each else [res.output])))
         if older:
-            WarningBox(self.body, "The edit was changed after this render was started: this file is older than the last edit.").pack(
-                fill="x", pady=6)
+            WarningBox(self.body, "The edit was changed after this render was started: " + (
+                "these files are" if each else "this file is") + " older than the last edit.").pack(fill="x", pady=6)
         if res.skipped:
             WarningBox(self.body, "Left out:\n" + "\n".join(res.skipped[:5])).pack(fill="x", pady=6)
-        self._buttons(("Play", self.ws.play_result, "soft"), ("Open folder", self.ws.open_result_folder, "ghost"),
+        self._buttons(*([] if each else [("Play", self.ws.play_result, "soft")]),
+                      ("Open folder", self.ws.open_result_folder, "soft" if each else "ghost"),
                       ("Render again", self.again, "main" if older else "ghost"))
 
     def _failed(self, _):
         self.title.configure(text="Render failed" if self.ws.job.quality == "full" else "Draft failed")
         why = self._shown[3] or trouble.explain(self.ws.job.result.error or "Unknown error", os.path.dirname(self.model.video))
         WarningBox(self.body, why).pack(fill="x", pady=6)
-        self._note("No video was written. An older result was left as it is.")
-        self._buttons(("Try again", lambda: self.ws.start_render(self.ws.job.quality), "main"), ("Details", self._details, "soft"))
+        self._note(f"{self._finished()} An older result was left as it is.")
+        self._buttons(("Try again", lambda: self.ws.start_render(self.ws.job.quality, self.ws.job.clips), "main"), ("Details", self._details, "soft"))
 
     def _details(self):
         try:

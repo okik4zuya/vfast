@@ -189,7 +189,7 @@ class Model(InFolder):
         open(other, "w").close()
         media = Media(other, 10, 640, 480, Fraction(25), "h264", True)
         with mock.patch("editor.model.probe_media", return_value=media) as probed:
-            m._take(ce.insert(m.spec, m.seq, media, 50))
+            m._take(ce.insert(m.spec, m.seq, [media], 50))
             m.undo()
             m.redo()
         self.assertEqual(probed.call_count, 1)

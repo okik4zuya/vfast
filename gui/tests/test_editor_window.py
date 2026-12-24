@@ -543,7 +543,7 @@ class Editing(WindowBase):
         from core import clipedit as ce
         intro = os.path.join(self.dir, "intro.mp4")
         with mock.patch("editor.model.probe_media", self.probe):
-            self.m._take(ce.insert(self.m.spec, self.m.seq, self.probe(intro), 0))
+            self.m._take(ce.insert(self.m.spec, self.m.seq, [self.probe(intro)], 0))
         self.assertEqual(self.m.total, 200)
         self.m.media["m2"] = __import__("dataclasses").replace(self.m.media["m2"], missing=True)
         with mock.patch("editor.preview.black_file", lambda folder, t: "black.mp4"), \
@@ -844,7 +844,7 @@ class SavingAndRendering(WindowBase):
         self.ws.menu.invoke(3)
         self.pump()
         self.assertIn("Ctrl + Z", self.text())
-        with mock.patch("editor.window.filedialog.askopenfilename", return_value=self.other):
+        with mock.patch("editor.window.filedialog.askopenfilenames", return_value=(self.other,)):
             self.ws.menu.invoke(0)
         self.pump(0.4)
         self.assertEqual(self.win.ws.model.video, self.other)

@@ -27,6 +27,11 @@ def _file(video: str) -> str:
     return os.path.join(cs.work_dir(video), "rendered.json")
 
 
+def _name(video: str, output: str) -> str:
+    """Drafts and full files of the clips have the same names, in two folders."""
+    return os.path.relpath(output, os.path.dirname(os.path.abspath(video))).replace(os.sep, "/")
+
+
 def _notes(video: str) -> dict:
     try:
         with open(_file(video), encoding="utf-8") as f:
@@ -41,7 +46,7 @@ def note(video: str, spec: dict, output: str) -> None:
     path = _file(video)
     try:
         st = os.stat(output)
-        rows = {**_notes(video), os.path.basename(output): {"edit": signature(spec), "size": st.st_size, "mtime": st.st_mtime}}
+        rows = {**_notes(video), _name(video, output): {"edit": signature(spec), "size": st.st_size, "mtime": st.st_mtime}}
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".tmp", "w", encoding="utf-8") as f:
             json.dump(rows, f, indent=2)
@@ -52,14 +57,23 @@ def note(video: str, spec: dict, output: str) -> None:
 
 def state(video: str, spec: dict, quality: str = "full") -> str:
     """"none" (no file) | "current" (shows this edit) | "older" (than the last edit) | "unknown" """
-    out = default_output(video, quality)
+    return states(video, spec, [default_output(video, quality)])[0]
+
+
+def states(video: str, spec: dict, outputs: list[str]) -> list[str]:
+    """state() of any files made from this edit."""
+    notes, now = _notes(video), signature(spec)
+    return [_state(video, notes, now, out) for out in outputs]
+
+
+def _state(video: str, notes: dict, now: str, out: str) -> str:
     try:
         st = os.stat(out)
     except OSError:
         return "none"
-    row = _notes(video).get(os.path.basename(out))
+    row = notes.get(_name(video, out))
     if isinstance(row, dict) and row.get("size") == st.st_size and abs(float(row.get("mtime") or 0) - st.st_mtime) < 2:
-        return "current" if row.get("edit") == signature(spec) else "older"
+        return "current" if row.get("edit") == now else "older"
     try:                                                     # made by an earlier version, or by something else
         return "older" if os.path.getmtime(sidecar_path(video, cs.EDIT)) > st.st_mtime else "unknown"
     except OSError:

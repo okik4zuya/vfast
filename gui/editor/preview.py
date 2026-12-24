@@ -57,5 +57,6 @@ def fit(seq: Sequence) -> str:
 def speeds(spec: dict, seq: Sequence) -> dict:
     """For assets/mpv/vfast_clips.lua."""
     fps = float(seq.fps)
-    return {"segs": [[round(p.player, 6), round(p.player + p.length, 6), p.clip.speed, round(p.out / fps, 6)] for p in seq.items],
+    return {"segs": [[round(p.player, 6), round(p.player + p.length, 6), p.clip.speed, round(p.out / fps, 6),
+                      *([True] if p.clip.mute else [])] for p in seq.items],
             "length": round(seq.length, 6), "audio": spec["fast_audio"]}

@@ -12,7 +12,7 @@
 - "clips": null = nothing cut yet, the whole video. So an untouched video needs no file.
 - A part may reach outside its clip: the clip's edges hide the rest, pulling an edge out shows it again.
 - A cue without a clip ("on": null) keeps "file" + "at", and "lost" = the final second where it was. It is not heard.
-- "lead": true marks a copy made by "Copy to start".
+- "lead": true marks a copy made by "Copy to start"; "mute": true = the clip's own sound is not heard (a cue on it is).
 
 Reading and converting is here; changing an edit is core/clipedit.py, rendering core/clip_render.py. No tkinter.
 """
@@ -107,7 +107,7 @@ def sanitize_edit(raw) -> tuple[dict, list[str]]:
                 continue
             speed = min(max(number(r.get("speed")) or 1.0, SPEED_MIN), SPEED_MAX)
             clips.append({"id": r.get("id", ""), "file": r["file"], "in": a, "out": b, "speed": speed,
-                          **({"lead": True} if r.get("lead") is True else {})})
+                          **{k: True for k in ("lead", "mute") if r.get(k) is True}})
         if len(raw["clips"]) > MAX_CLIPS:
             warnings.append(f"only the first {MAX_CLIPS} clips are used")
         spec["clips"] = _ids(clips, "clips")
@@ -271,7 +271,7 @@ def clip_rows(spec: dict, main: Media) -> list[dict]:
 def sequence_of(spec: dict, media: dict[str, Media]) -> Sequence:
     """`media`: file id -> Media, for every file of the edit (core/clip_render.load_media). The project has the rate of m1."""
     main = media[MAIN]
-    return Sequence([Clip(r["id"], r["file"], r["in"], r["out"], r["speed"]) for r in clip_rows(spec, main)], main.fps, media)
+    return Sequence([Clip(r["id"], r["file"], r["in"], r["out"], r["speed"], r.get("mute", False)) for r in clip_rows(spec, main)], main.fps, media)
 
 
 # ---- overlays --------------------------------------------------------------------------------------------------------
@@ -345,6 +345,19 @@ def voice_out(spec: dict, seq: Sequence) -> dict:
         cues.append({**{k: v for k, v in c.items() if k not in ("on", "at", "file", "lost")}, "end": "", "anchor": "start",
                      "start": "" if t is None else vo.fmt_time(t)})
     return dict(spec["voice"], cues=cues)
+
+
+def cues_cut(spec: dict, seq: Sequence, home: str, ids) -> list[str]:
+    """What to tell before each of the clips `ids` becomes a file: a cue that goes on behind its clip ends with that file."""
+    called, out = names(spec, seq), []
+    for c in ordered_cues(spec, seq):
+        t = cue_start(c, seq)
+        if t is None or c["on"] not in ids or vo.clip_state(c, spec["voice"], home) != "ok":
+            continue
+        over = t + (vo.active_clip(c, spec["voice"]).get("duration") or 0.0) - seq.seconds(seq[c["on"]])[1]
+        if over > 0.05:
+            out.append(f"{called['voice', c['id']]} goes on for {over:.1f} s after {called['clips', c['on']]}: that part is cut off.")
+    return out
 
 
 def cue_problem(cue: dict, seq: Sequence) -> str:

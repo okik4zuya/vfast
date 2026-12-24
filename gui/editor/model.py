@@ -402,6 +402,14 @@ class EditModel:
     def set_speed(self, clip_id: str, speed: float) -> None:
         self._take(ce.set_speed(self.spec, self.seq, clip_id, speed), f"speed:{clip_id}")
 
+    def set_mute(self, ids: list[str], mute: bool) -> bool:
+        """The own sound of these clips off or on."""
+        return self._take(ce.set_mute(self.spec, self.seq, ids, mute))
+
+    @property
+    def all_clips(self) -> list[str]:
+        return [p.clip.id for p in self.seq.items]
+
     def move_clips(self, ids: list[str], index: int) -> bool:
         """Before the clip that is at `index` now; they keep their order. False = they stand there already."""
         return self._take(ce.move(self.spec, self.seq, ids, index))
@@ -445,13 +453,14 @@ class EditModel:
         self._take(res)
         return res
 
-    def insert(self, m: Media, t: float) -> ce.Change:
-        """The whole of another file at final second t, selected. `m`: probed before, in a thread."""
-        res = ce.insert(self.spec, self.seq, m, t)
-        if res.changed and res.file not in {f["id"] for f in self.spec["files"]}:
-            self._know(res.file, m)
+    def insert(self, ms: list[Media], t: float) -> ce.Change:
+        """The whole of other files, one after another, at final second t, selected; one undo step. `ms`: probed before, in a
+        thread."""
+        res = ce.insert(self.spec, self.seq, ms, t)
+        for file_id, k in res.files.items():
+            self._know(file_id, ms[k])
         if self._take(res):
-            self.select("clips", res.ids[0])
+            self.select_clips(res.ids)
         return res
 
     def _know(self, file_id: str, m: Media) -> None:

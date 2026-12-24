@@ -16,7 +16,7 @@ from editor.inspector.project import ShortcutsPage
 from editor.inspector.settings import SettingsPage
 from editor.model import EditModel, open_media
 from editor.start_screen import StartScreen
-from editor.workspace import Workspace
+from editor.workspace import Workspace, by_name, read_videos
 
 TITLE = "vfast Editor"
 VIDEOS = [("Videos", "*.mp4 *.mkv *.mov *.m4v *.webm *.avi"), ("All files", "*.*")]
@@ -96,9 +96,11 @@ class EditorWindow(ctk.CTk):
         self.show_start()
 
     def browse(self):
-        path = filedialog.askopenfilename(parent=self, title="Open a video", initialdir=recent.folder(), filetypes=VIDEOS)
-        if path:
-            self.open_video(os.path.normpath(path))
+        """Several files: the first (by name) is opened, the others stand behind it."""
+        paths = by_name(filedialog.askopenfilenames(parent=self, title="Open a video, or several to join them", initialdir=recent.folder(),
+                                                    filetypes=VIDEOS))
+        if paths:
+            self.open_video(paths[0], paths[1:])
 
     def _say(self, text: str):
         if self.ws is not None:
@@ -106,7 +108,7 @@ class EditorWindow(ctk.CTk):
         elif self.start is not None:
             self.start.say(text)
 
-    def open_video(self, path: str):
+    def open_video(self, path: str, more: list[str] = ()):
         """Reads the file first (in a thread); the open video stays until the new one is known to work."""
         self._opening += 1
         n = self._opening
@@ -117,16 +119,17 @@ class EditorWindow(ctk.CTk):
         self._say(f"Opening {os.path.basename(path)}…")
 
         def work():
-            src, error = None, ""
+            src, error, others = None, "", None
             try:
                 src = open_media(path) if os.path.isfile(path) else None
                 error = "" if src else "it is not there any more"
+                others = read_videos(more) if src and more else None
             except Exception as exc:                     # noqa: BLE001 - never stay on "Opening"
                 error = str(exc) or type(exc).__name__
-            self.post(lambda: self._probed(n, path, src, error))
+            self.post(lambda: self._probed(n, path, src, error, others))
         threading.Thread(target=work, daemon=True).start()
 
-    def _probed(self, n: int, path: str, src, error: str):
+    def _probed(self, n: int, path: str, src, error: str, others=None):
         if n != self._opening:
             return
         if src is None:
@@ -162,6 +165,8 @@ class EditorWindow(ctk.CTk):
         self.title(f"{os.path.basename(path)} - {TITLE}")
         self.ws = Workspace(self, model, self.post, self.browse)
         self.ws.pack(fill="both", expand=True)
+        if others:
+            self.ws.join(*others)
 
     def _let_go(self):
         if self._claim is not None:
@@ -191,6 +196,8 @@ class EditorWindow(ctk.CTk):
             self.bind(seq, lambda e, n=name: self._key(e, lambda ws: getattr(ws, n)()))
         for seq, s in (("<Left>", -5), ("<Right>", 5), ("<Shift-Left>", -1), ("<Shift-Right>", 1)):
             self.bind(seq, lambda e, s=s: self._key(e, lambda ws: ws.step(s)))
+        for key, n in (("comma", -1), ("period", 1)):
+            self.bind(f"<KeyPress-{key}>", lambda e, n=n: self._key(e, lambda ws: ws.step_frame(n)))
         for key, is_start in (("i", True), ("I", True), ("o", False), ("O", False)):
             self.bind(f"<KeyPress-{key}>", lambda e, s=is_start: self._key(e, lambda ws: ws.mark(s)))
         for key in ("r", "R"):

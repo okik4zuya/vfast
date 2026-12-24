@@ -219,12 +219,12 @@ class Editing(unittest.TestCase):
 
     def test_insert_and_relink(self):
         spec = cs.default_edit()
-        res = ce.insert(spec, seq(spec), B, 30.0)
-        media = {**MEDIA, res.file: B}
+        res = ce.insert(spec, seq(spec), [B], 30.0)
+        media = {**MEDIA, **{k: B for k in res.files}}
         self.assertEqual([(c["file"], c["in"], c["out"]) for c in res.spec["clips"]], [("m1", 0.0, 30.0), ("m2", 0.0, 20.0), ("m1", 30.0, A.end)])
         self.assertEqual(res.spec["files"][1]["path"], "b.mp4")
-        again = ce.insert(res.spec, cs.sequence_of(res.spec, media), B, 0.0)
-        self.assertEqual((again.file, len(again.spec["files"]), again.spec["clips"][0]["file"]), ("m2", 2, "m2"))
+        again = ce.insert(res.spec, cs.sequence_of(res.spec, media), [B], 0.0)
+        self.assertEqual((again.files, len(again.spec["files"]), again.spec["clips"][0]["file"]), ({}, 2, "m2"))
         far = ce.relink(res.spec, seq(res.spec), "m2", Media("D:/x/b.mp4", 20))
         self.assertEqual(far.spec["files"][1]["path"].replace("\\", "/"), "D:/x/b.mp4")
 
@@ -254,8 +254,9 @@ class Editing(unittest.TestCase):
             op = rnd.randrange(7)
             if op == 0 or not ids:
                 other = rnd.choice((B, Q))
-                res = ce.insert(spec, s, other, t)
-                spec, media[res.file] = res.spec, other
+                res = ce.insert(spec, s, [other], t)
+                spec = res.spec
+                media.update({k: other for k in res.files})
             elif op == 1 and len(ids) > 4:
                 spec = ce.delete(spec, s, pick()).spec
             elif op == 2:
