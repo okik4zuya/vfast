@@ -225,6 +225,41 @@ class View(Base):
         self.view.set_playhead(None)
         self.assertEqual(self.c.find_withtag("playhead"), ())
 
+    def test_paging_draws_the_new_window(self):
+        """Ruler, blocks and the minimap box move along with the playhead, not only the playhead itself."""
+        self.view.set_items([tg.Item(2, 4, "early"), tg.Item(12, 14, "late")])
+        self.view.vp = tg.Viewport(100.0, WIDTH, 0.0, 10.0)
+        self.view.redraw()
+        drawn = []
+        redraw = self.view.redraw
+        self.view.redraw = lambda: (drawn.append(1), redraw())
+
+        def texts():
+            return [self.c.itemcget(i, "text") for i in self.c.find_all() if self.c.type(i) == "text"]
+        self.view.set_playhead(5.0)
+        self.assertEqual(drawn, [])                                 # inside the window: only the playhead is drawn
+        self.assertIn("early", texts())
+        self.view.set_playhead(9.9)
+        self.view.set_playhead(10.0)
+        self.assertEqual(len(drawn), 1)                             # once per page
+        self.assertIn("late", texts())
+        self.assertNotIn("early", texts())
+        self.assertNotIn("0:05", texts())
+        x1, x2 = tg.minimap_box(self.view.vp)
+        boxes = [self.c.coords(i) for i in self.c.find_all() if self.c.type(i) == "rectangle"]
+        self.assertTrue(any(abs(b[0] - x1) < 0.1 and abs(b[2] - x2) < 0.1 for b in boxes))
+        self.assertEqual(len(self.c.find_withtag("playhead")), 3)
+
+    def test_last_page_is_not_drawn_again_and_again(self):
+        self.view.vp = tg.Viewport(100.0, WIDTH, 80.0, 93.3)
+        drawn = []
+        redraw = self.view.redraw
+        self.view.redraw = lambda: (drawn.append(1), redraw())
+        for k in range(75):
+            self.view.set_playhead(92.6 + k * 0.1)
+        self.assertEqual(len(drawn), 1)
+        self.assertAlmostEqual(self.view.vp.t1, 100.0)
+
     def test_overlaps_add_lanes_and_height(self):
         h1 = int(self.c.cget("height"))
         self.view.set_items([tg.Item(10, 30), tg.Item(20, 40), tg.Item(25, 35)])

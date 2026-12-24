@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T1
   created: 2026-12-23 14:47
-  updated: 2026-12-24 06:30
+  updated: 2026-12-24 10:36
 ---
 
 # vfast Editor on clips - plan
@@ -324,7 +324,7 @@ The first-render times "before" were taken while tests ran beside them; alone, p
 the editor); what it shows was read from mpv itself. Sound is made anew in every render: now the largest part after a small change (54 s draft, 116 s full for 52 min).
 
 ## Handoff to phase 9 (packaging)
-Commit phase 8 first (the user), after the click-test. Rules: "Rules of the run"; plan: "Packaging", both in [[vfast-editor]].
+Phase 8 is committed (7ff9bf3). Commit zen mode first (the user, after the click-test, [[vfast-editor-zen-mode]]). Rules: "Rules of the run"; plan: "Packaging", both in [[vfast-editor]].
 - Onedir + zip, own spec (like `gui/recorder.spec`), entry `gui/editor_main.py`, icon, `gui/EDITOR_VERSION`, customtkinter data. `vfast.spec` and `recorder.spec` stay as they are.
 - `assets/mpv/vfast_clips.lua` must go in (and `vfast_ranges.lua` as long as `mpv_embed` names it). Without it the player never gets ready: seen when `gui/` ran without the folder beside it.
 - `core/paths.py` `get_bin_dir()` / `mpv_script_path()`: when frozen, first `bin/` and `assets/` beside the exe, then `sys._MEIPASS` as today, so `vfast.exe` and the recorder keep working.
@@ -332,6 +332,10 @@ Commit phase 8 first (the user), after the click-test. Rules: "Rules of the run"
 - `bin/` needs ffmpeg, ffprobe, mpv; no ffplay (188 MB), and `bin/models/rnnoise-general.rnnn`: every recorded take is cleaned with it (`core/voice_clean.py`).
 - Check in the frozen program: tests cannot run in it, so go through open, edit, record with lavfi only if possible, draft, full, reopen, and "Missing in the bin folder" by renaming the bin/ of the EXTRACTED copy.
 - `editor_main.py` takes a path on the command line ("Open with").
+- **Right-click a video in Explorer -> "Edit with vfast Editor"** (user, 2026-12-24). Proposed by Claude, not confirmed: a small script in the zip adds it and another removes it (there is no installer), for this user only, no admin:
+  `HKCU\Software\Classes\SystemFileAssociations\<.ext>\shell\vfastEditor` (text, `Icon` = the exe) + `\command` = `"<folder>\vfast-editor.exe" "%1"`, for the types of the Open dialog (mp4, mkv, mov, m4v, webm, avi).
+  The default player stays as it is. The exe's folder is written in it: after moving the folder run the script again. Windows 11 shows it under "Show more options". Several files selected = one window each (Explorer starts
+  the program once per file); joining them stays with Open. Test on names with spaces, apostrophes and accents; Claude does not write to the registry, the user runs the script.
 - About 11-12 GB free on C: build and unpack one at a time, delete afterwards.
 
 ## Handoff to phase 8 (Finish, done)
@@ -422,6 +426,7 @@ correct the plan where it was wrong, then a "Handoff to phase 5". The user start
   not touched (`cut.py` and the Lua script stay for them).
 
 ## Change log
+- 2026-12-24 10:07: Packaging plan: right-click a video opens it in the editor (user).
 - 2026-12-24 06:30: Phase 8 done: draft, old-result marks, keys, low windows, messages, two windows, cached pieces of long clips; numbers, handoff to phase 9.
 - 2026-12-23 22:41: Phase 7 done: arranging built and tested, differences, numbers, handoff to phase 8.
 - 2026-12-23 22:05: Python 3.11 syntax error in `clipspec.next_id` fixed; rule added.

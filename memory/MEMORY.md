@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-24 08:29
+  updated: 2026-12-24 10:36
 ---
 
 # vfast — Memory Index
@@ -32,11 +32,12 @@ metadata:
 - [vfast-editor.md](memories/vfast-editor.md) — vfast Editor, separate one-timeline app: phases 1-3 built (engine, window, voice), rules of the run, plan; later phases in vfast-editor-clips
 - [vfast-editor-clips.md](memories/vfast-editor-clips.md) — vfast Editor on a clip timeline: phases 4-8 as built (EDL preview, clip engine, window, arranging, finish), handoff to phase 9
 - [vfast-editor-voice-edit.md](memories/vfast-editor-voice-edit.md) — plan (not built): trim / split / speed / fit for a cue's voice, beside re-recording takes
-- [vfast-editor-merge-split-audio.md](memories/vfast-editor-merge-split-audio.md) — built, not committed: merge several files, each clip as a file, mute, frame steps; add audio is a plan; order of the phases before packaging
-- [vfast-editor-zen-mode.md](memories/vfast-editor-zen-mode.md) — plan (not built): fullscreen video, floating timeline on hover, right panel follows the selection
+- [vfast-editor-merge-split-audio.md](memories/vfast-editor-merge-split-audio.md) — built: merge several files, each clip as a file, mute, frame steps; add audio is a plan; order of the phases before packaging
+- [vfast-editor-zen-mode.md](memories/vfast-editor-zen-mode.md) — zen mode (built, uncommitted): F11, floating timeline, H; trial numbers, rules, traps, gaps
 
 ## Change log
 
+- 2026-12-24 10:36: [[vfast-editor-zen-mode]] line: built.
 - 2026-12-24 08:29: Added [[vfast-editor-merge-split-audio]] and [[vfast-editor-zen-mode]] (plans only).
 - 2026-12-24 08:19: Added [[vfast-editor-voice-edit]] (plan only).
 - 2026-12-24 06:30: [[vfast-editor-clips]] line: phase 8 done.

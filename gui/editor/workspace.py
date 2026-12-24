@@ -70,10 +70,13 @@ class Workspace(Layout):
         self._row = self._graph = self._speeds = None     # what the player has
         self._seq = model.seq                 # the clips `t` belongs to
         self._stepped = 0.0                   # when the last frame step was made
+        self.playing = False                  # what the player says
         self.each = self.only = False         # Render page: a file per clip; only of the selected ones
         super().__init__(parent, model, RenderJob(post, self._render_changed))
         self.live = LiveOverlay()
         self.embed = self.stage.embed
+        self.embed.on_playing = lambda on: post(lambda: self._playing(on))
+        self.stage.on_drag = self._look
         self.player = TimelinePlayer(self.embed, self.after, self.after_cancel, self._player_at,
                                      log=lambda text: None, tag="Editor")
         self.mics = Mics(post, self._voice_changed)
@@ -107,6 +110,15 @@ class Workspace(Layout):
         self._push()
         self.player.start()
         self.embed.surface.focus_set()
+
+    def _playing(self, on: bool):
+        self.playing = on and bool(self.model.seq.items)
+        if self.zen:
+            self.zen.playing(self.playing)
+
+    def _look(self):
+        if self.zen:
+            self.zen.update()
 
     def _on_frame(self, t: float) -> float:
         fps = float(self.model.seq.fps)
@@ -232,12 +244,15 @@ class Workspace(Layout):
         self.model.files_changed(gone, back)
         names = sorted(os.path.basename(p) for p in gone)
         if names:
-            self.toast(f"{names[0]}{f' and {len(names) - 1} more' if len(names) > 1 else ''} is gone. The Project page (Esc) says what to do.")
+            self.toast(f"{names[0]}{f' and {len(names) - 1} more' if len(names) > 1 else ''} is gone. "
+                       f"{'The ! button beside Undo' if self.zen else 'The Project page (Esc)'} says what to do.")
 
     def _selected(self):
         self._sync_still()
         self.timeline.show_selection()
         self.show_selected()
+        if self.zen and self.model.selected:
+            self.zen.picked()
 
     def add_here(self, track: str):
         self.with_playhead(lambda t: self.add_at(track, t))
@@ -541,6 +556,7 @@ class Workspace(Layout):
         m = self.model
         self.stage.show_still(Still(img, t, m.source.width, m.seq), m.spec["overlay"], m.selected[1])
         self.page.sync()
+        self._look()
 
     def _sync_still(self):
         if not self.moving:
@@ -560,6 +576,7 @@ class Workspace(Layout):
             self.stage.hide_still()
             self._push()
             self.page.sync()
+            self._look()
 
     def placed(self, box: dict):
         if self.model.selected and self.model.selected[0] == "overlay":
@@ -621,6 +638,8 @@ class Workspace(Layout):
             return
         if self.moving:
             self.end_move()
+        elif self.zen and not self.model.selected and not self.zen.opened:
+            self.set_zen(False)
         else:
             self.model.select(None)
             self.show_selected()
@@ -676,6 +695,9 @@ class Workspace(Layout):
 
     def leave(self):
         """After can_leave()."""
+        if self.zen:                               # the window stays as it is: the next video goes on in zen mode
+            self.zen.close()
+        self.zen_tip.hide()
         self._still_wish += 1
         for job in (self._push_job, self._load_job, self._toast_job, self._voice_job):
             if job is not None:

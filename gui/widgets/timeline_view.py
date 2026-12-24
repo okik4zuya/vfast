@@ -204,7 +204,11 @@ class TimelineView(ctk.CTkFrame):
         self.playhead = t
         if (follow and t is not None and self._drag is None
                 and time.monotonic() - self._manual_view_at > self.FOLLOW_PAUSE):
-            self.vp = self.vp.follow(t)
+            vp = self.vp.follow(t)
+            if abs(vp.t0 - self.vp.t0) > 1e-6:         # paged: ruler, blocks and minimap box too (on the last page
+                self.vp = vp                           # follow() gives the same window again, but for rounding)
+                self.redraw()
+                return
         self._draw_playhead()
 
     def zoom_full(self):

@@ -63,7 +63,8 @@ KEYS = (("Space", "Play / pause"), ("← / →", "5 s back / on"), ("Shift + ←
         ("Home / End", "First / last moment"), ("S", "Split at the playhead"), ("Alt + ← / →", "Move the clip"),
         ("Ctrl + C / V", "Copy clips / paste here"),
         ("I / O", "Start / End of the block"), ("Delete", "Delete the block"), ("R", "Record the cue / stop"), ("Esc", "Select nothing"),
-        ("Ctrl + Z / Y", "Undo / redo"), ("Ctrl + O", "Open video"), ("Ctrl + ,", "Settings"), ("F1", "This list"))
+        ("Ctrl + Z / Y", "Undo / redo"), ("Ctrl + O", "Open video"), ("Ctrl + ,", "Settings"), ("F11", "Zen mode in / out"),
+        ("H", "Zen mode: hide / show all"), ("F1", "This list"))
 MOUSE = (("Double-click", "Add an overlay or a cue"), ("Wheel", "Zoom the timeline"), ("Shift + wheel", "Move the timeline"),
          ("Drag an edge", "Change Start or End, trim"), ("Drag a clip", "Put it elsewhere (Esc: not)"), ("Shift + click", "Select several clips"))
 

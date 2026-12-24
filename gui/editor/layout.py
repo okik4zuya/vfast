@@ -13,9 +13,11 @@ from editor.inspector.render import RenderPage
 from editor.inspector.settings import SettingsPage
 from editor.inspector.voice import CuePage
 from editor.stage import Stage
+from editor.zen import Zen
 
 PAGES = {"clips": ClipPage, "overlay": OverlayPage, "voice": CuePage}
 PANEL_W = 268
+ZEN_ENTRY = 3             # its place in the ... menu
 LOW_H = 620               # a window lower than this gives the panel every pixel that is only air elsewhere
 
 
@@ -24,6 +26,9 @@ class Layout(ctk.CTkFrame):
 
     moving = False            # an overlay is being moved on the still frame
     low = False               # a low window: less air, shorter text boxes
+    zen = None                # editor/zen.py while zen mode is on
+    popped = False            # a menu is open
+    project_open = False      # Project was asked for, it is not just what is there when nothing is selected
 
     def __init__(self, parent, model, job):
         super().__init__(parent, fg_color=theme.BG, corner_radius=0)
@@ -35,13 +40,14 @@ class Layout(ctk.CTkFrame):
         self._build_header()
         self.stage = Stage(self, self.placed, self.picked, self.toggle_move)
         self.stage.grid(row=1, column=0, sticky="nsew")
-        side = ctk.CTkFrame(self, fg_color=theme.BG, corner_radius=0)
+        self.side = side = ctk.CTkFrame(self, fg_color=theme.BG, corner_radius=0)
         side.grid(row=1, column=1, sticky="ns")
         ctk.CTkFrame(side, fg_color=theme.LINE, width=1, corner_radius=0).pack(side="left", fill="y")
         self.panel = ctk.CTkScrollableFrame(side, fg_color=theme.BG, width=PANEL_W - 28, corner_radius=0,
                                             scrollbar_button_color=theme.LINE, scrollbar_button_hover_color=theme.RAISED)
         self.panel.pack(side="left", fill="y", expand=True, padx=(8, 0), pady=6)
         self._build_bottom()
+        self.panel.bind("<Configure>", lambda e: self.zen and self.zen.soon(), add="+")
         self.bind("<Configure>", self._sized, add="+")
 
     def _build_header(self):
@@ -53,7 +59,7 @@ class Layout(ctk.CTkFrame):
         self.name.pack(side="left", padx=(14, 10))
         self.render_button = theme.button(bar, "Render", self.show_render, "main", 76)
         self.render_button.pack(side="right", padx=(6, 12))
-        self.more = theme.button(bar, "•••", self._popup_menu, width=34)
+        self.more = theme.button(bar, "•••", lambda: self.popup_menu(self.more), width=34)
         self.more.pack(side="right", padx=2)
         self.redo_button = theme.button(bar, "↷", self.redo, width=32)
         self.redo_button.pack(side="right", padx=2)
@@ -68,16 +74,17 @@ class Layout(ctk.CTkFrame):
         self.menu = theme.menu(self)
         for text, key, command in (("Open video…", "Ctrl+O", self.open_other), ("Open file location", "", self.open_location),
                                    ("Settings", "Ctrl+,", lambda: self.show_page(SettingsPage)),
+                                   ("Zen mode", "F11", self.toggle_zen),
                                    ("Keyboard shortcuts", "F1", lambda: self.show_page(ShortcutsPage)),
                                    ("About", "", lambda: self.show_page(AboutPage))):
             self.menu.add_command(label=text, accelerator=key, command=command)
         ctk.CTkFrame(self, fg_color=theme.LINE, height=1, corner_radius=0).grid(row=0, column=0, columnspan=2, sticky="sew")
 
     def _build_bottom(self):
-        low = ctk.CTkFrame(self, fg_color=theme.BG, corner_radius=0)
+        self.foot = low = ctk.CTkFrame(self, fg_color=theme.BG, corner_radius=0)
         low.grid(row=2, column=0, columnspan=2, sticky="ew")
         ctk.CTkFrame(low, fg_color=theme.LINE, height=1, corner_radius=0).pack(fill="x")
-        bar = ctk.CTkFrame(low, fg_color="transparent", height=36)
+        self.bar = bar = ctk.CTkFrame(low, fg_color="transparent", height=36)
         bar.pack(fill="x", padx=12, pady=(4, 0))
         theme.button(bar, "Split", self.split).pack(side="left")
         theme.button(bar, "Delete", self.delete_selected).pack(side="left")
@@ -88,6 +95,10 @@ class Layout(ctk.CTkFrame):
         self.overlay_button = theme.button(bar, "Overlay ▾", lambda: self.popup_overlay(None))
         self.overlay_button.pack(side="left")
         theme.button(bar, "Voice", lambda: self.add_here("voice")).pack(side="left")
+        self.zen_icons = [theme.zen_icon(leave) for leave in (False, True)]
+        self.zen_button = theme.button(bar, "", self.toggle_zen, width=32, image=self.zen_icons[0])
+        self.zen_button.pack(side="right")
+        self.zen_tip = theme.Tip(self.zen_button, lambda: "Exit zen mode (F11)" if self.zen else "Zen mode (F11)")
         theme.button(bar, "Fit", lambda: self.timeline.zoom_full(), width=40).pack(side="right")
         self.said = tk.Label(bar, text="", width=1, anchor="center", bg=theme.BG, fg=theme.WARN_TEXT, font=("Segoe UI", 9))
         self.said.pack(side="left", fill="x", expand=True, padx=8)
@@ -111,17 +122,28 @@ class Layout(ctk.CTkFrame):
             self.page.squeeze()
 
     # ---- showing ------------------------------------------------------------------------------------------
-    def _popup_menu(self):
-        theme.popup(self.menu, self.more)
+    @property
+    def scale(self) -> float:
+        return self._get_widget_scaling()
+
+    def popup_menu(self, button):
+        self._popup(lambda: theme.popup(self.menu, button))
+
+    def _popup(self, show):
+        self.popped = True                         # it returns when the menu is closed
+        try:
+            show()
+        finally:
+            self.popped = False
 
     def popup_overlay(self, seconds):
         """seconds None = at the playhead"""
         self._add_time = seconds
         if seconds is None:
-            theme.popup(self.overlay_menu, self.overlay_button)
+            self._popup(lambda: theme.popup(self.overlay_menu, self.overlay_button))
         else:
             try:
-                self.overlay_menu.tk_popup(*self.winfo_pointerxy())
+                self._popup(lambda: self.overlay_menu.tk_popup(*self.winfo_pointerxy()))
             finally:
                 self.overlay_menu.grab_release()
 
@@ -135,12 +157,42 @@ class Layout(ctk.CTkFrame):
         if self.page is not None:
             self.page.commit()
             self.page.destroy()
-            self.page = None                       # building the next one lets Tk run idle calls: they must not find this one
+            self.page, self.project_open = None, False      # building the next one lets Tk run idle calls: they must not find this one
         self.page = cls(self.panel, self, *args)
         self.page.pack(fill="x", padx=(2, 4))
         self.page.sync()
         self.panel._parent_canvas.yview_moveto(0)
         self.refresh_header()
+        if self.zen:
+            self.zen.page_shown()
+
+    def show_project(self):
+        self.show_page(ProjectPage)
+        self.project_open = True
+        if self.zen:
+            self.zen.page_shown()
+
+    # ---- zen mode ------------------------------------------------------------------------------------------
+    def toggle_zen(self):
+        self.set_zen(self.zen is None)
+
+    def set_zen(self, on: bool):
+        if on == (self.zen is not None):
+            return
+        self.zen_tip.hide()
+        if on:
+            self.zen = Zen(self)
+            self.menu.insert_command(ZEN_ENTRY, label="Project", command=self.show_project)
+        else:
+            self.menu.delete(ZEN_ENTRY)
+            self.zen, zen = None, self.zen
+            zen.leave()
+        self.menu.entryconfigure(ZEN_ENTRY + on, label="Exit zen mode" if on else "Zen mode")
+        self.zen_button.configure(image=self.zen_icons[on])
+
+    def toggle_panels(self):
+        if self.zen:
+            self.zen.toggle()
 
     def show_selected(self):
         key = self.model.selected

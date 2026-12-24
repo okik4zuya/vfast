@@ -1,16 +1,16 @@
 ---
 name: vfast-editor-merge-split-audio
-description: vfast Editor small phase (built 2026-12-24, not committed) - several files at once, each clip as its own file, mute per clip or all, frame steps with , and .; how it works, choices made; adding an audio file is still only a plan; order of the phases before packaging
+description: vfast Editor small phase (built 2026-12-24, committed as cd6e324) - several files at once, each clip as its own file, mute per clip or all, frame steps with , and .; how it works, choices made; adding an audio file is still only a plan; order of the phases before packaging
 metadata:
   type: project
   tier: T1
   created: 2026-12-24 08:29
-  updated: 2026-12-24 09:27
+  updated: 2026-12-24 10:36
 ---
 
 # vfast Editor - merge, split into files, mute, add audio
 
-Status: **M2, M3, M4, M8 built and tested on 2026-12-24, not committed, not click-tested by the user. M5 and M6 are plan only.** Builds on [[vfast-editor-clips]].
+Status: **M2, M3, M4, M8 built 2026-12-24, tried and committed by the user (cd6e324). M5 and M6 are plan only.** Builds on [[vfast-editor-clips]].
 
 ## Decided
 - M1. All of it goes into the normal flow of the editor, no separate tools. The panels of the old vfast (Merge, Add Audio, Remove Audio) stay as they are and are not reused:
@@ -24,7 +24,7 @@ Status: **M2, M3, M4, M8 built and tested on 2026-12-24, not committed, not clic
   pressing Space twice quickly; the smallest step now is 1 s. A step is one frame of the project on final time, also across clip borders. Add to the F1 list.
 
 ## Order (M7)
-Decided by the user (2026-12-24): 1. Small phase: M2, M3, M4, M8. 2. Zen mode - [[vfast-editor-zen-mode]]. 3. Packaging ("Handoff to phase 9" in [[vfast-editor-clips]]).
+Decided by the user (2026-12-24): 1. Small phase: M2, M3, M4, M8. 2. Zen mode (built, uncommitted) - [[vfast-editor-zen-mode]]. 3. Packaging ("Handoff to phase 9" in [[vfast-editor-clips]]).
 **Not now, plan only:** editing the voice and with it the narration file (M5) - [[vfast-editor-voice-edit]].
 Phase numbers are not given yet.
 
@@ -50,6 +50,8 @@ Phase numbers are not given yet.
   an unmuted clip) and the preview (`vfast_clips.lua` mutes sped-up clips already). Everything muted and no cue: decide between no audio track and a silent one.
 
 ## Change log
+- 2026-12-24 10:36: Zen mode in the order marked as built.
+- 2026-12-24 09:43: Tried and committed by the user (cd6e324).
 - 2026-12-24 09:27: Small phase built: M2, M3, M4, M8.
 - 2026-12-24 08:48: M8, frame steps.
 - 2026-12-24 08:42: Order decided by the user; voice phase and narration file put off.

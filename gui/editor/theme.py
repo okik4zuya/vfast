@@ -2,6 +2,7 @@
 import tkinter as tk
 
 import customtkinter as ctk
+from PIL import Image, ImageDraw
 
 BG, VIDEO_BG, LINE = "#18191b", "#111214", "#25272a"
 RAISED, HOVER = "#34363a", "#2b2d31"
@@ -71,6 +72,58 @@ def popup(m: tk.Menu, widget):
         m.tk_popup(widget.winfo_rootx(), widget.winfo_rooty() + widget.winfo_height() + 2)
     finally:
         m.grab_release()
+
+
+def zen_icon(leave: bool) -> ctk.CTkImage:
+    """Four corners pointing out (fill the screen) or in (back to the window)."""
+    n, k = 64, 4                                  # drawn large, shown at 16 px
+    im = Image.new("RGBA", (n * k, n * k))
+    d = ImageDraw.Draw(im)
+    a, b = (24, 6) if leave else (8, 24)          # where the corner is, and where its two arms end
+    for fx in (False, True):
+        for fy in (False, True):
+            def p(x, y):
+                return ((n - x if fx else x) * k, (n - y if fy else y) * k)
+            d.line([p(a, b), p(a, a), p(b, a)], fill=TEXT, width=7 * k, joint="curve")
+    im = im.resize((n, n), Image.LANCZOS)
+    return ctk.CTkImage(light_image=im, dark_image=im, size=(16, 16))
+
+
+class Tip:
+    """A word about a button without text while the mouse is on it. text(): what it says now."""
+    WAIT_MS = 350
+
+    def __init__(self, widget, text):
+        self.widget, self.text, self.window, self._job = widget, text, None, None
+        widget.bind("<Enter>", self._enter, add="+")
+        for seq in ("<Leave>", "<ButtonPress>"):
+            widget.bind(seq, self.hide, add="+")
+
+    def _enter(self, event=None):
+        self.hide()
+        self._job = self.widget.after(self.WAIT_MS, self.show)
+
+    def show(self):
+        self._job = None
+        w, top = self.widget, self.widget.winfo_toplevel()
+        self.window = t = tk.Toplevel(w)
+        t.withdraw()
+        t.overrideredirect(True)
+        t.attributes("-topmost", True)
+        tk.Label(t, text=self.text(), bg="#212327", fg=TEXT, font=("Segoe UI", 9), padx=8, pady=4, highlightthickness=1,
+                 highlightbackground=RAISED).pack()
+        t.update_idletasks()
+        x = min(w.winfo_rootx(), top.winfo_rootx() + top.winfo_width() - t.winfo_reqwidth() - 4)
+        t.geometry(f"+{x}+{w.winfo_rooty() - t.winfo_reqheight() - 6}")
+        t.deiconify()
+
+    def hide(self, event=None):
+        if self._job is not None:
+            self.widget.after_cancel(self._job)
+            self._job = None
+        if self.window is not None:
+            self.window.destroy()
+            self.window = None
 
 
 def clock(seconds: float) -> str:

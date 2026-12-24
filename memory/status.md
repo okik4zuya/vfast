@@ -5,23 +5,27 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-24 09:27
+  updated: 2026-12-24 11:11
 ---
 
 # vfast — Status
 
 ## Current state
 
-**2026-12-24 09:27. HEAD 7ff9bf3, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.**
+**2026-12-24 11:11. HEAD cd6e324, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.**
 - **vfast Editor 0.1.0: phases 1-8 committed (8 = Finish, 7ff9bf3)**: Draft 480p, marks for an old result, keyboard and low-window pass, messages for missing tools / microphone / full disk / lost files / second window, long clips cached in pieces of a minute (52 min: a small change 61 s draft, 134 s full). Click-test by the user open. Packaging (phase 9) not started, handoff written - [[vfast-editor-clips]].
-- **Small phase built, NOT COMMITTED:** several files at once, each clip as a file, mute, frame steps - [[vfast-editor-merge-split-audio]]. All 676 old tests (two needed a rerun alone: focus, timing) and 20 new ones pass; user click-test open.
-- To build next, in this order: [[vfast-editor-zen-mode]], packaging. Put off, plan only: [[vfast-editor-voice-edit]].
+- **Small phase done, tried by the user, committed (cd6e324):** several files at once, each clip as a file, mute, frame steps - [[vfast-editor-merge-split-audio]]. 696 tests.
+- **Zen mode built, uncommitted, waits for the user's click-test** - [[vfast-editor-zen-mode]]. 717 tests.
+- **Timeline paging bug fixed (zoomed in, playing), tried by the user: works; uncommitted** - [[timeline-migration]].
+- To build next: packaging, now with a right-click entry in Explorer - [[vfast-editor-clips]]. Put off, plan only: [[vfast-editor-voice-edit]].
 - Trim / Cut on the new timeline, not click-tested by the user - [[timeline-migration]].
 - Waiting for the user: TTS route [[voiceover-engines]], speed-up phase 3 [[cut-speed-ranges]], listening [[denoise-voice-presets]].
 - Open click-tests and rebuilds - [[todo-list]].
 
 ## Archive
 
+- 2026-12-24 10:36: session end - vfast Editor zen mode built and tested, uncommitted; right-click entry added to the packaging plan - [[vfast-editor-zen-mode]], [[vfast-editor-clips]].
+- 2026-12-24 09:43: vfast Editor phase 8 (7ff9bf3) and the small phase (cd6e324) committed - [[vfast-editor-clips]], [[vfast-editor-merge-split-audio]].
 - 2026-12-23 22:41: vfast Editor phase 7 (arranging) done, later committed as 8b397ad - [[vfast-editor-clips]].
 - 2026-12-23 21:11: vfast Editor phase 6 (window on the clip engine) done, later committed as 6a36ddc - [[vfast-editor-clips]].
 - 2026-12-23 20:08: vfast Editor phases 3 (Voice, click-tested by the user) and 5 (clip engine) done, later committed as a448b8c - [[vfast-editor-clips]].

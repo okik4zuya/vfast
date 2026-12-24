@@ -7,7 +7,7 @@ import json
 import threading
 import time
 
-from core.mpv_ipc import query_property, send_command
+from core.mpv_ipc import query_property, send_command, watch_property
 from core.paths import mpv_clips_script_path
 from widgets.mpv_embed import MpvEmbed
 
@@ -25,6 +25,8 @@ class ClipEmbed(MpvEmbed):
         self._wish = None                 # (edl, audio track, video graph, start, state) not sent yet
         self._after = None                # the seek to make when it is there: (seconds, pause or None)
         self.loading = False
+        self.on_playing = lambda on: None  # called in a thread, at every change
+        self.bar = True                   # mpv's own controls
 
     def script_path(self) -> str:
         return mpv_clips_script_path()
@@ -35,6 +37,31 @@ class ClipEmbed(MpvEmbed):
     def start(self, options: tuple = ()):
         """An empty player; show_clips() gives it something. OSError = it cannot be started."""
         self.load("--idle=yes", options=(*OPTIONS, *options))
+        if not self.pipe_name:
+            return
+        if not self.bar:
+            self.set_bar(False)
+        threading.Thread(target=watch_property, args=(self.pipe_name, "pause", self._paused), daemon=True).start()
+
+    def _paused(self, value):
+        self.on_playing(value is False)
+
+    def set_bar(self, on: bool):
+        """mpv's own controls at the bottom of the picture, also while it is still starting. The newest wish wins."""
+        self.bar = on
+        if not self.is_running() or not self.pipe_name:
+            return
+        pipe, proc, want = self.pipe_name, self.proc, "always" if on else "never"
+
+        def worker():
+            end = time.monotonic() + WAIT
+            while self.proc is proc and self.bar == on and time.monotonic() < end:
+                send_command(pipe, ["script-message", "osc-visibility", want, "no-osd"])
+                time.sleep(0.05)
+                if query_property(pipe, "user-data/osc/visibility") == want:
+                    return
+                time.sleep(0.2)
+        threading.Thread(target=worker, daemon=True).start()
 
     def show_clips(self, edl: str, aid: int, graph: str, start: float, state: dict):
         """`edl` "" = nothing to see. `state`: for assets/mpv/vfast_clips.lua."""

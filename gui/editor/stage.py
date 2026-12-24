@@ -20,6 +20,7 @@ class Stage(ctk.CTkFrame):
         self.pack_propagate(False)
         self.grid_propagate(False)
         self.on_place, self.on_pick, self.on_done = on_place, on_pick, on_done
+        self.on_drag = lambda: None               # the box begins to move, or was let go
         self.embed = ClipEmbed(self)
         self.canvas = tk.Canvas(self, bg=theme.VIDEO_BG, highlightthickness=0)
         self.video_size = (16, 9)
@@ -49,6 +50,10 @@ class Stage(ctk.CTkFrame):
     @property
     def moving(self) -> bool:
         return self.still is not None
+
+    @property
+    def dragging(self) -> bool:
+        return self._drag is not None and self._drag["moved"]
 
     def show_still(self, still, effects: list[dict], row_id: str):
         self.still = still
@@ -151,7 +156,9 @@ class Stage(ctk.CTkFrame):
         dx, dy = (event.x - d["x"]) / self._scale, (event.y - d["y"]) / self._scale
         if not d["moved"] and max(abs(event.x - d["x"]), abs(event.y - d["y"])) < 2:
             return
-        d["moved"] = True
+        first, d["moved"] = not d["moved"], True
+        if first:
+            self.on_drag()
         self._box = dragged(d["hit"], d["box"], dx, dy, self.video_size, self._fx["type"] == "image")
         self._paint()
 
@@ -164,6 +171,7 @@ class Stage(ctk.CTkFrame):
             self._box = None
             self.on_place({"x": x, "y": y, **sized})
             self._paint()
+            self.on_drag()
 
 
 def dragged(hit: str, box: tuple, dx: float, dy: float, room: tuple[int, int], keep_shape: bool, least: int = 16) -> tuple:

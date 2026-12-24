@@ -4,6 +4,7 @@ import os
 import queue
 import sys
 import threading
+import time
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
@@ -45,6 +46,7 @@ class EditorWindow(ctk.CTk):
         self.start: StartScreen | None = None
         self.ws: Workspace | None = None
         self._opening = 0
+        self._f11 = 0.0
         self._claim: Claim | None = None      # the open video, for other windows
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self._bind_keys()
@@ -142,6 +144,7 @@ class EditorWindow(ctk.CTk):
             claim.release()
             self._say("")
             return
+        zen = self.ws is not None and self.ws.zen is not None
         if self.ws is not None:
             if not self.ws.can_leave():
                 if claim is not self._claim:
@@ -165,6 +168,8 @@ class EditorWindow(ctk.CTk):
         self.title(f"{os.path.basename(path)} - {TITLE}")
         self.ws = Workspace(self, model, self.post, self.browse)
         self.ws.pack(fill="both", expand=True)
+        if zen:
+            self.ws.set_zen(True)
         if others:
             self.ws.join(*others)
 
@@ -191,7 +196,8 @@ class EditorWindow(ctk.CTk):
     def _bind_keys(self):
         self.bind("<Button-1>", self._leave_field, add="+")
         plain = {"<space>": "play_pause", "<Home>": "go_start", "<End>": "go_end", "<Delete>": "delete_selected", "<Escape>": "escape",
-                 "<KeyPress-s>": "split", "<KeyPress-S>": "split"}
+                 "<KeyPress-s>": "split", "<KeyPress-S>": "split",
+                 "<KeyPress-h>": "toggle_panels", "<KeyPress-H>": "toggle_panels"}
         for seq, name in plain.items():
             self.bind(seq, lambda e, n=name: self._key(e, lambda ws: getattr(ws, n)()))
         for seq, s in (("<Left>", -5), ("<Right>", 5), ("<Shift-Left>", -1), ("<Shift-Right>", 1)):
@@ -215,6 +221,7 @@ class EditorWindow(ctk.CTk):
         for key in ("o", "O"):
             self.bind(f"<Control-{key}>", lambda e: self._browse_key())
             self.bind_class("Text", f"<Control-{key}>", lambda e: None)      # Tk's own: a new line in the text, before the dialog
+        self.bind("<F11>", self._zen_key)
         self.bind("<F1>", lambda e: self._command(lambda ws: ws.show_page(ShortcutsPage)))
 
     def _key(self, event, do):
@@ -242,6 +249,10 @@ class EditorWindow(ctk.CTk):
         if self.ws is not None and not self.ws.timeline.dragging:
             do(self.ws)
         return "break"
+
+    def _zen_key(self, event):
+        last, self._f11 = self._f11, time.monotonic()
+        return self._command(lambda ws: ws.toggle_zen()) if self._f11 - last > 0.15 else "break"       # held down: not in and out
 
     def _browse_key(self):
         if self.start is None or self.start.open_button.cget("state") == "normal":

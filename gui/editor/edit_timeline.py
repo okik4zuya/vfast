@@ -416,6 +416,11 @@ class EditTimeline(TimelineView):
         d = self._drag
         return bool(d and d["kind"] in ("clips", "body", "left", "right") and d["moved"])
 
+    @property
+    def holding(self) -> bool:
+        """The mouse button is down on something here, also when nothing moves yet."""
+        return self._drag is not None
+
     # ---- the end of a drag ----------------------------------------------------------------------------------------------
     def cancel_drag(self) -> bool:
         """Esc: everything stays as it was. False = nothing was being dragged."""

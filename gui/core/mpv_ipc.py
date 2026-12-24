@@ -72,6 +72,27 @@ def listen_client_messages(pipe_name: str, on_message: Callable[[list], None],
         return
 
 
+def watch_property(pipe_name: str, prop: str, on_value: Callable[[object], None], connect_timeout: float = 10.0) -> None:
+    """Stay connected and call on_value(value) with the property's value now and at every change, a few ms after it.
+    Blocks until mpv exits, so run it in a daemon thread; on_value runs on that thread."""
+    try:
+        with _open_pipe(pipe_name, time.monotonic() + connect_timeout) as pipe:
+            pipe.write(json.dumps({"command": ["observe_property", 1, prop]}).encode("utf-8") + b"\n")
+            buf = b""
+            while chunk := pipe.read(4096):
+                buf += chunk
+                while b"\n" in buf:
+                    line, _, buf = buf.partition(b"\n")
+                    try:
+                        msg = json.loads(line.decode("utf-8"))
+                    except ValueError:
+                        continue
+                    if isinstance(msg, dict) and msg.get("event") == "property-change" and msg.get("name") == prop:
+                        on_value(msg.get("data"))
+    except (OSError, TimeoutError):
+        return
+
+
 def query_property(pipe_name: str, prop: str, timeout: float = 1.5) -> Optional[float]:
     resp = send_command(pipe_name, ["get_property", prop], timeout=timeout)
     if resp and resp.get("error") == "success":

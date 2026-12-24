@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T1
   created: 2026-12-23 05:11
-  updated: 2026-12-23 11:56
+  updated: 2026-12-24 11:11
 ---
 
 # Timeline migration (Trim -> Cut -> Overlay)
@@ -118,7 +118,16 @@ change would re-encode. Overlay inside the **Cut** render saves a real encode (o
 trim + speed in one graph). Proposal: merge the renders, keep the Overlay panel as the editor; "Include overlay" option
 in Cut, maybe also in Voiceover for texts tied to narration. Open question: mostly blur or mostly text?
 
+## Paging while playing (fixed 2026-12-24, all panels and the editor)
+- Zoomed in, the playhead jumped back to the left at the end of the window while ruler, blocks and minimap box stayed: `TimelineView.set_playhead` moved the
+  viewport but redrew only the playhead; clicks were then read against the new window. In the code since the Voiceover timeline (ce7bc77); the old test checked only the numbers.
+- Now a page = one full redraw; paging kept (no smooth scrolling). On the last page `follow()` returns the same window but for rounding, hence the 1e-6.
+- Tried by the user: works. 228 timeline, panel and editor window tests OK, one process per module; e2e tests and the other modules not run.
+- **Running tests:** panel and editor window modules in ONE `unittest` process gave 111 failures of 228 (`TclError: image "pyimageN" doesn't exist`, "did not open"); each module in its own process: all OK.
+
 ## Change log
+- 2026-12-24 11:11: Paging fix confirmed by the user; note on running test modules in separate processes.
+- 2026-12-24 10:52: Paging redraws the whole timeline, 2 tests.
 - 2026-12-23 11:56: Phase 4 and the render-merge idea on hold, covered by [[vfast-editor]].
 - 2026-12-23 11:32: Transport buttons and hints removed in Cut, Trim, Voiceover.
 - 2026-12-23 08:05: Playhead flag built.

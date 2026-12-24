@@ -837,11 +837,11 @@ class SavingAndRendering(WindowBase):
 
     def test_menu(self):
         labels = [self.ws.menu.entrycget(i, "label") for i in range(self.ws.menu.index("end") + 1)]
-        self.assertEqual(labels, ["Open video…", "Open file location", "Settings", "Keyboard shortcuts", "About"])
-        self.ws.menu.invoke(4)
+        self.assertEqual(labels, ["Open video…", "Open file location", "Settings", "Zen mode", "Keyboard shortcuts", "About"])
+        self.ws.menu.invoke(5)
         self.pump()
         self.assertIn("vfast Editor 0.1.0", self.text())
-        self.ws.menu.invoke(3)
+        self.ws.menu.invoke(4)
         self.pump()
         self.assertIn("Ctrl + Z", self.text())
         with mock.patch("editor.window.filedialog.askopenfilenames", return_value=(self.other,)):
