@@ -1,16 +1,16 @@
 ---
 name: vfast-editor-clips
-description: vfast Editor on a CapCut-like clip timeline (engine, window, arranging, finish built, phases 4-8 done) - one Video track of clips on final time, split / delete / trim / reorder / copy / speed per clip / other files, copy to start for highlights; spec v2, sequence map, mpv EDL preview, render per clip with cache; phases 4-9, handoff to phase 9
+description: vfast Editor on a CapCut-like clip timeline (engine, window, arranging, finish, packaging built, phases 4-9 done) - one Video track of clips on final time, split / delete / trim / reorder / copy / speed per clip / other files, copy to start for highlights; spec v2, sequence map, mpv EDL preview, render per clip with cache; phases 4-9, phase 9 (zip) as built
 metadata:
   type: project
   tier: T1
   created: 2026-12-23 14:47
-  updated: 2026-12-24 10:36
+  updated: 2026-12-24 19:55
 ---
 
 # vfast Editor on clips - plan
 
-Status: **phases 4 (trial), 5 (engine, a448b8c), 6 (window, 6a36ddc), 7 (arranging, 8b397ad) and 8 (finish, uncommitted) done. Next is phase 9.** Read "Phase 8 as built" and "Handoff to phase 9". Replaces the Remove / Speed-up tracks and the source-time axis of [[vfast-editor]]. That file stays valid for
+Status: **phases 4 (trial), 5 (engine, a448b8c), 6 (window, 6a36ddc), 7 (arranging, 8b397ad), 8 (finish, 7ff9bf3) and 9 (packaging, uncommitted) done.** Read "Phase 8 as built" and "Phase 9 as built". Replaces the Remove / Speed-up tracks and the source-time axis of [[vfast-editor]]. That file stays valid for
 the window, style, settings, voice, files on disk, packaging and "Rules of the run". Where the two differ, this one wins.
 
 ## Why
@@ -97,7 +97,7 @@ Speed-up buttons, Result view and the old engine files go. Largest phase.
 **7. Arranging - DONE, see "Phase 7 as built".** Reorder by dragging and Alt+arrows, several clips, copy / paste, Copy to start, Video... (other files), waveform (computed once in the background, kept in
 `<base>.edit/`), stacking order of overlays, scrolling while dragging. End-to-end: highlights + intro + recording, closed, reopened, rendered, measured.
 **8. Finish - DONE, see "Phase 8 as built"** = old phase 4 in [[vfast-editor]]: Draft 480p, keyboard, 760x520 and 1366x768, error screens, long recording.
-**9. Packaging** ("Handoff to phase 9") = old phase 5 there: zip.
+**9. Packaging - DONE, see "Phase 9 as built"** = old phase 5 there: zip.
 
 Each phase: backup first, new and all old tests pass, screenshots looked at, this file + todo + status updated, prompt for the next phase. Before phase 5: phase 3 should
 be click-tested and committed by the user, because phase 6 rebuilds the window it lives in.
@@ -323,11 +323,29 @@ The first-render times "before" were taken while tests ran beside them; alone, p
 **Known gaps:** not listened to; no real mouse, no real microphone pulled out, no disk really full (all simulated). Screen grabs show the player black (mpv with `--d3d11-flip=no` cannot be grabbed here, also outside
 the editor); what it shows was read from mpv itself. Sound is made anew in every render: now the largest part after a small change (54 s draft, 116 s full for 52 min).
 
-## Handoff to phase 9 (packaging)
-Phase 8 is committed (7ff9bf3). Commit zen mode first (the user, after the click-test, [[vfast-editor-zen-mode]]). Rules: "Rules of the run"; plan: "Packaging", both in [[vfast-editor]].
+## Phase 9 as built (packaging, 2026-12-24, uncommitted)
+`build-editor.bat [nopip] [nozip]` -> `dist/vfast-editor/` and `dist/vfast-editor-0.1.0.zip` (208 MB, 526 MB extracted, `_internal` 37 MB; about 95 s). Contains the then uncommitted script page and outside changes.
+- `gui/editor.spec` (onedir), `gui/editor-zip/` = the files beside the exe: README.txt, `register.bat` (Desktop shortcut + right-click entry, one script: user) and `unregister.bat` (both away again) (CRLF; "quiet" = no pause).
+- `core/paths.py` `get_bin_dir()` frozen: beside the exe when ffmpeg, ffprobe or mpv is there, else `_MEIPASS/bin`, else beside the exe. A strange `bin/` beside `vfast.exe` changes nothing.
+- `trouble.tools_text`: no `bin/` at all in the frozen program = "extract the whole zip first".
+Differences from the plan:
+- `assets/` is only inside `_internal` (small, read from there anyway), not beside the exe; so `mpv_script_path()` is unchanged.
+- **Started from inside the zip, Explorer takes out only the exe: PyInstaller's own "Failed to load Python DLL" comes before any code of ours.** Cannot be changed from Python; README.txt explains it. Our message shows only when `_internal` is there and `bin/` is not.
+Tested from the extracted zip, in a folder named `Bu Zoë's editor & co (1)`, on a hidden desktop:
+- the real exe by clicks and keys (window messages): start screen after 3 s, video on the command line (name with ' [ ] é , %), split, delete, close, reopen, draft and full: 241 of 241 frames, the right ones on both sides of the cut; no program left behind.
+- the end-to-end tests inside a frozen test program that uses the zip's `_internal` and `bin/` (same spec, other entry): 10 of 10 OK (edit, version 1, voice with a pretended microphone + cleaning, draft / full, arranging, files, outside changes).
+- without `_internal`, without `bin/`, without `mpv.exe`: the messages above.
+- `test_editor_package` (6): paths, message, and what the scripts give to `reg.exe` (replaced, nothing written), folder with space ' & % ! ë; the shortcut for real, made and removed in a test folder.
+- old tests: 774 from source in three parallel groups on the hidden desktop, 771 OK. `test_stop_leaves_nothing_half_done` and `test_built_after_generate_and_rebuilt_when_a_cue_moves` ran out of time under the load, alone 3 of 3 OK. Not run: `test_editor_zen_e2e` `test_what_is_seen` (takes pictures of the screen, cannot work on a hidden desktop).
+Not tested: the right-click entry in Explorer itself (Claude does not write to the registry), another PC, SmartScreen, a real microphone, a real ElevenLabs call from the exe, Windows 11.
+Trap: `cmd /c build-editor.bat` from Claude's shell is "not recognized" (current folder is not searched): give the full path.
+
+## Handoff to phase 9 (packaging, done)
+Phase 8 is committed (7ff9bf3). Zen mode and the timeline fix are committed too (69f3bc6). Rules: "Rules of the run"; plan: "Packaging", both in [[vfast-editor]].
 - Onedir + zip, own spec (like `gui/recorder.spec`), entry `gui/editor_main.py`, icon, `gui/EDITOR_VERSION`, customtkinter data. `vfast.spec` and `recorder.spec` stay as they are.
 - `assets/mpv/vfast_clips.lua` must go in (and `vfast_ranges.lua` as long as `mpv_embed` names it). Without it the player never gets ready: seen when `gui/` ran without the folder beside it.
 - `core/paths.py` `get_bin_dir()` / `mpv_script_path()`: when frozen, first `bin/` and `assets/` beside the exe, then `sys._MEIPASS` as today, so `vfast.exe` and the recorder keep working.
+- In onedir `sys._MEIPASS` is `_internal/`, not the exe's folder. The window icon (`editor/window.py`) and `EDITOR_VERSION` (`editor/version.py`) are read from there: both go into the spec's `datas`, also when `assets/` is copied beside the exe.
 - `trouble.tools_text` names the folder of `get_bin_dir()`. Started inside the zip there is no `bin/`: say "Extract the zip first" there (exe in a temp folder, no `bin/` beside it).
 - `bin/` needs ffmpeg, ffprobe, mpv; no ffplay (188 MB), and `bin/models/rnnoise-general.rnnn`: every recorded take is cleaned with it (`core/voice_clean.py`).
 - Check in the frozen program: tests cannot run in it, so go through open, edit, record with lavfi only if possible, draft, full, reopen, and "Missing in the bin folder" by renaming the bin/ of the EXTRACTED copy.
@@ -426,6 +444,9 @@ correct the plan where it was wrong, then a "Handoff to phase 5". The user start
   not touched (`cut.py` and the Lua script stay for them).
 
 ## Change log
+- 2026-12-24 19:55: The three scripts of the zip became `register.bat` and `unregister.bat` (user); zip built again.
+- 2026-12-24 19:43: Phase 9 done: zip, scripts beside the exe, tests in the packaged program.
+- 2026-12-24 12:05: Handoff to phase 9 checked against the code: commit state, what is read from `_MEIPASS`.
 - 2026-12-24 10:07: Packaging plan: right-click a video opens it in the editor (user).
 - 2026-12-24 06:30: Phase 8 done: draft, old-result marks, keys, low windows, messages, two windows, cached pieces of long clips; numbers, handoff to phase 9.
 - 2026-12-23 22:41: Phase 7 done: arranging built and tested, differences, numbers, handoff to phase 8.

@@ -20,6 +20,7 @@ class ProjectPage(Page):
                               "to bring something back, drag a clip to put it elsewhere. New things are added at the playhead.")
         self.more = theme.button(self, "Add videos at the end…", lambda: self.ws.add_video(end=True), "soft")
         self.more.pack(fill="x", pady=(10, 2))
+        self.script = theme.button(self, "Script: the text of all cues", self.ws.show_script, "soft")
         self.warnings = Warnings(self, None)
 
     def sync(self):
@@ -38,6 +39,10 @@ class ProjectPage(Page):
             self.heading("Original sound under the voice")
             self.sound = theme.choice(self, ["Mute", "Keep"], lambda v: m.change(original=v.lower()))
             self.sound.pack(fill="x")
+        if not cues:
+            self.script.pack_forget()
+        elif not self.script.winfo_manager():
+            self.script.pack(fill="x", pady=2, after=self.more)
         if self.setup is not None:
             self.source.set(source_name(m))
             self.source.configure(state="disabled" if self.ws.rec.busy else "normal")
@@ -62,7 +67,8 @@ class ProjectPage(Page):
 KEYS = (("Space", "Play / pause"), ("← / →", "5 s back / on"), ("Shift + ← / →", "1 s back / on"), (", / .", "One frame back / on"),
         ("Home / End", "First / last moment"), ("S", "Split at the playhead"), ("Alt + ← / →", "Move the clip"),
         ("Ctrl + C / V", "Copy clips / paste here"),
-        ("I / O", "Start / End of the block"), ("Delete", "Delete the block"), ("R", "Record the cue / stop"), ("Esc", "Select nothing"),
+        ("I / O", "Start / End of the block"), ("Delete", "Delete the block"), ("R", "Record the cue / stop"), ("Ctrl + ↑ / ↓", "Previous / next cue"),
+        ("Esc", "Select nothing"),
         ("Ctrl + Z / Y", "Undo / redo"), ("Ctrl + O", "Open video"), ("Ctrl + ,", "Settings"), ("F11", "Zen mode in / out"),
         ("H", "Zen mode: hide / show all"), ("F1", "This list"))
 MOUSE = (("Double-click", "Add an overlay or a cue"), ("Wheel", "Zoom the timeline"), ("Shift + wheel", "Move the timeline"),

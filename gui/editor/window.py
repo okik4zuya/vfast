@@ -14,7 +14,9 @@ from editor import recent, theme, trouble
 from editor.claim import Claim
 from editor.edit_timeline import focus_is_text
 from editor.inspector.project import ShortcutsPage
+from editor.inspector.script import ScriptPage
 from editor.inspector.settings import SettingsPage
+from editor.inspector.voice import CuePage
 from editor.model import EditModel, open_media
 from editor.start_screen import StartScreen
 from editor.workspace import Workspace, by_name, read_videos
@@ -137,7 +139,7 @@ class EditorWindow(ctk.CTk):
         if src is None:
             self._say(f"{os.path.basename(path)} cannot be opened: {error.splitlines()[-1] if error else 'unknown reason'}")
             return
-        claim = self._claim if self._claim and self._claim.of(path) else Claim(path)
+        claim = self._claim if self._claim and self._claim.of(path) else Claim(path, following=True)
         if claim is not self._claim and claim.shared and not messagebox.askyesno(
                 "Open in another window", f"{os.path.basename(path)} is already open in another vfast Editor window. Two windows overwrite each "
                 "other's changes: the one that saves last wins.\n\nOpen it here too?", icon="warning", default="no", parent=self):
@@ -210,6 +212,8 @@ class EditorWindow(ctk.CTk):
             self.bind(f"<KeyPress-{key}>", lambda e: self._key(e, lambda ws: ws.record_key()))
         for key, step in (("Left", -1), ("Right", 1)):
             self.bind(f"<Alt-{key}>", lambda e, s=step: self._clip_key(lambda ws: ws.nudge(s)))
+        for key, step in (("Up", -1), ("Down", 1)):
+            self.bind(f"<Control-{key}>", lambda e, s=step: self._cue_key(e, s))
         for keys, name in (("cC", "copy_clips"), ("vV", "paste_clips")):
             for key in keys:
                 self.bind(f"<Control-{key}>", lambda e, n=name: self._clip_key(lambda ws: getattr(ws, n)()))
@@ -244,6 +248,12 @@ class EditorWindow(ctk.CTk):
         if not self.ws.timeline.dragging:
             do(self.ws)
         return "break"
+
+    def _cue_key(self, event, step: int):
+        """Also from a field of a cue's page; its text box has this key itself. In other fields Tk's own meaning stays."""
+        if self.ws is None or event.state & 1 or focus_is_text(self) and not isinstance(self.ws.page, (CuePage, ScriptPage)):
+            return None
+        return self._command(lambda ws: ws.step_cue(step))
 
     def _command(self, do):
         if self.ws is not None and not self.ws.timeline.dragging:

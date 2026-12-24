@@ -6,18 +6,21 @@ Every change goes through `change()`: it is saved (SpecSession, ~0.5 s later), b
 called; the window redraws from the model, never the other way round. Blocks are addressed as (track, id)."""
 import copy
 import os
+import shutil
+import time
 import uuid
 from dataclasses import replace
 
 from core import clipedit as ce
 from core import clipspec as cs
+from core import editmerge
 from core import editspec as v1
 from core import vo_record as vr
 from core import voiceover as vo
 from core.clip_render import load_media, probe_media
 from core.edit_render import RenderError
 from core.sequence import Media, Sequence
-from core.sidecar import fingerprint, read_file, sidecar_path
+from core.sidecar import fingerprint, read_file, sidecar_path, write_sidecar
 from editor import geometry
 from editor.undo import History
 
@@ -56,11 +59,20 @@ class EditModel:
     def __init__(self, schedule, cancel, on_change=lambda: None, on_select=lambda: None, on_saved=lambda: None):
         def then_tell(ms, write):
             def run():
-                write()
+                if not self.take_outside(now=True):  # else what came of it is saved in a moment
+                    write()
                 self.on_saved()
             return schedule(ms, run)
 
-        self.session = cs.EditSession(then_tell, cancel, lambda: self.media[cs.MAIN])
+        def write_edit(video, spec):
+            write_sidecar(video, spec, cs.EDIT)
+            self._disk = cs.stamp(sidecar_path(video, cs.EDIT)), copy.deepcopy(spec)
+
+        self.session = cs.EditSession(then_tell, cancel, lambda: self.media[cs.MAIN], writer=write_edit)
+        self.on_outside = lambda merged: None    # after take_outside(): the window tells the user (None: it could not be read)
+        self._disk: tuple[tuple | None, dict] = (None, cs.default_edit())     # the file as last read or written here
+        self.taking = False                      # while take_outside() changes the edit
+        self._bad: tuple | None = None           # a state of the file that could not be read
         self.on_change, self.on_select, self.on_saved = on_change, on_select, on_saved
         self.notices: list[str] = []          # what went wrong while the saved edit was read
         self.history = History()
@@ -75,6 +87,7 @@ class EditModel:
         self.warnings: list[v1.Warn] = []
         self._names: dict[tuple[str, str], str] = {}
         self.home = ""
+        self.changed_at = 0.0                 # time.monotonic() of the last change
         self.rate = vo.DEFAULT_RATE           # words/s of the voice in use, learned from its recordings / clips
         self.leftovers: list[tuple[str, str, str]] = []     # (cue id, take id, raw file) of interrupted recordings
 
@@ -104,6 +117,7 @@ class EditModel:
         saved = sidecar_path(src.path, cs.EDIT)
         there = os.path.exists(saved)
         self.session.switch_video(src.path)
+        self._disk, self._bad = (cs.stamp(saved), copy.deepcopy(self.spec)), None
         self.notices = self._read_problems(saved, there)
         self.source, self.home, self.selected, self._more = src, cs.voice_home(src.path), None, set()
         self.writable = can_write(os.path.dirname(os.path.abspath(src.path)))
@@ -140,13 +154,60 @@ class EditModel:
         """Write what is not on the disk yet, also after a failed attempt. False = it cannot be saved."""
         if self.session.save_error:
             self.session._dirty = True
-        self.session.flush()
+        self._flush()
         self.on_saved()
         return not self.session.save_error
 
+    def _flush(self) -> None:
+        if self.session._dirty:
+            self.take_outside(now=True)
+        self.session.flush()
+
     def close(self) -> None:
+        self._flush()
         self.session.switch_video(None)
         self.source, self.selected, self._more = None, None, set()
+
+    # ---- the file changed under us --------------------------------------------------------------------------
+    @property
+    def outside(self) -> bool:
+        """Another program wrote the edit since it was last read or written here."""
+        if self.source is None:
+            return False
+        now = cs.stamp(sidecar_path(self.video, cs.EDIT))
+        return now is not None and now != self._disk[0]
+
+    def take_outside(self, now: bool = False) -> bool:
+        """Brings such a change into the open edit, as one undo step (core/editmerge.py). True = the edit is another one now.
+        A file that cannot be read may still be being written: it gets a second chance, unless `now` (we are about to write)."""
+        if not self.outside:
+            return False
+        path = sidecar_path(self.video, cs.EDIT)
+        stamp, theirs = cs.stamp(path), cs.read_outside(path)
+        if theirs is None:
+            if not now and stamp != self._bad:
+                self._bad = stamp
+                return False
+            try:
+                shutil.copyfile(path, path + ".bak")
+            except OSError:
+                pass
+            self._disk = stamp, self._disk[1]
+            self.on_outside(None)
+            return False
+        base, mine = (cs.sanitize_edit(s)[0] for s in (self._disk[1], self.spec))
+        merged = editmerge.merge(base, mine, theirs)
+        self._disk = stamp, theirs
+        changed = any(merged.spec[k] != mine[k] for k in cs.EDITABLE)
+        if changed:
+            self.taking = True
+            try:
+                self.change(**merged.spec)
+            finally:
+                self.taking = False
+        if changed or merged.kept or merged.kept_other:
+            self.on_outside(merged)
+        return changed
 
     def _state(self) -> dict:
         return {k: self.spec[k] for k in cs.EDITABLE}
@@ -191,6 +252,7 @@ class EditModel:
         """`tag`: changes with the same tag right after each other are one undo step (typing in one field)."""
         if self.source is None:
             return
+        self.changed_at = time.monotonic()
         self.session.update(**changes)
         self.history.push(self._state(), tag)
         self._derive()
@@ -293,7 +355,7 @@ class EditModel:
             r = copy.deepcopy(r)
             if r["id"] == row_id:
                 r.update(fields)
-                r = {k: v for k, v in r.items() if v is not None or k == "clip"}
+                r = {k: v for k, v in r.items() if v is not None or k == "clip" or k not in fields}     # "on" is None without a clip
             rows.append(r)
         self._put(track, rows, f"{tag}:{row_id}" if tag else "")
 
@@ -507,6 +569,13 @@ class EditModel:
         i = vo.cue_index(voice["cues"], cue_id)
         return None if i is None or not self.seq.items else vo.cue_budget(voice, i, self.home, self.total, self.rate)
 
+    def cue_budgets(self) -> dict[str, vo.Budget]:
+        """cue_budget() of every cue, from one voice_out()."""
+        if not self.seq.items:
+            return {}
+        voice = cs.voice_out(self.spec, self.seq)
+        return {c["id"]: vo.cue_budget(voice, i, self.home, self.total, self.rate) for i, c in enumerate(voice["cues"])}
+
     def next_cue(self, cue_id: str) -> str | None:
         """The cue that ends this one's time: the first that starts later."""
         cue = self.row("voice", cue_id)
@@ -514,6 +583,21 @@ class EditModel:
         later = [(t, c["id"]) for c in self.rows("voice")
                  if start is not None and (t := cs.cue_start(c, self.seq)) is not None and t > start]
         return min(later)[1] if later else None
+
+    @property
+    def cue_order(self) -> list[str]:
+        """Ids in the order of the timeline."""
+        return [c["id"] for c in cs.ordered_cues(self.spec, self.seq)]
+
+    def cue_beside(self, cue_id: str, step: int, t: float = 0.0) -> str | None:
+        """The cue before (-1) or after (1) this one in the order of the timeline; without one, before or after final second t."""
+        ids = self.cue_order
+        if cue_id in ids:
+            i = ids.index(cue_id) + step
+            return ids[i] if 0 <= i < len(ids) else None
+        at = {c["id"]: cs.cue_place(c, self.seq) for c in self.rows("voice")}
+        found = [i for i in ids if (at[i] >= t - 1e-6 if step > 0 else at[i] < t - 1e-6)]
+        return found[0 if step > 0 else -1] if found else None
 
     def silent_cues(self) -> list[str]:
         """Names of the cues that will not be heard because nothing was recorded / generated yet."""

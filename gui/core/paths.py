@@ -10,11 +10,14 @@ def get_tool_dir() -> str:
 
 
 def get_bin_dir() -> str:
-    """bin/ folder, resolving PyInstaller's onefile extraction dir when frozen."""
-    if getattr(sys, "frozen", False):
-        base = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
-        return os.path.join(base, "bin")
-    return os.path.join(get_tool_dir(), "bin")
+    """bin/ folder. Frozen: the one beside the exe when it holds a tool of ours (vfast Editor's zip), else the one PyInstaller
+    packed (vfast.exe, the recorder), else, when neither is there, the place beside the exe where it belongs."""
+    beside = os.path.join(get_tool_dir(), "bin")
+    if not getattr(sys, "frozen", False):
+        return beside
+    packed = os.path.join(getattr(sys, "_MEIPASS", get_tool_dir()), "bin")
+    ours = any(os.path.isfile(os.path.join(beside, n)) for n in ("ffmpeg.exe", "ffprobe.exe", "mpv.exe"))
+    return beside if ours or not os.path.isdir(packed) else packed
 
 
 def ffmpeg_path() -> str:

@@ -163,14 +163,46 @@ class VoiceSetup(ctk.CTkFrame):
             self.part.commit()
 
 
+def put_text(box, text: str):
+    """Another text in the box (undo, another cue); the cursor stays where it was as far as possible."""
+    at = box.index("insert")
+    box.delete("1.0", "end")
+    box.insert("1.0", text)
+    box.mark_set("insert", at)
+
+
+def step_keys(box, ws):
+    """Ctrl+Up / Down in a text box: Tk would move the cursor by a paragraph first."""
+    def go(event, n):
+        if event.state & 1:                        # with Shift: select, as Tk does
+            return None
+        ws.step_cue(n)
+        return "break"
+    for key, n in (("Up", -1), ("Down", 1)):
+        box.bind(f"<Control-{key}>", lambda e, n=n: go(e, n))
+
+
 class CuePage(BlockPage):
-    BOX_H = (96, 44)
+    BOX_H = (96, 44)                   # the smallest; it grows with the text while the panel has room
+    ZEN_PART = 0.4                     # in zen mode the panel is as high as the page: the box ends at this part of the screen
 
     def build(self):
+        self._fit_job = None
+        self.steps = []
+        for text, n in (("‹", -1), ("›", 1)):
+            b = theme.button(self.title.master, text, lambda n=n: self.ws.step_cue(n), width=26)
+            b.pack(side="left", padx=(6 if n < 0 else 0, 0))
+            self.steps.append(b)
+        self.script = theme.button(self.title.master, "Script", self.ws.show_script)
+        self.script.pack(side="right")
         self.times(end=False)
         self.box = theme.Textbox(self, height=self.BOX_H[self.ws.low], corner_radius=6, fg_color=theme.VIDEO_BG, border_color=theme.RAISED,
-                                  border_width=1, text_color=theme.TEXT, font=theme.font(12), wrap="word")
+                                  border_width=1, text_color=theme.TEXT, font=theme.font(13), wrap="word")
         self.box.pack(fill="x", pady=(8, 4))
+        step_keys(self.box, self.ws)
+        self.box._textbox.bind("<KeyPress>", lambda e: self._fit_soon(), add="+")       # at once, else the scrollbar flashes up
+        self.box._textbox.bind("<Configure>", lambda e: self._fit_soon(), add="+")      # another width: other line breaks
+        self.bind("<Configure>", lambda e: self._fit_soon(), add="+")                   # what stands below it changed
         self.box.bind("<KeyRelease>", lambda e: self._typed())
         for seq in ("<<Paste>>", "<<Cut>>"):
             self.box.bind(seq, lambda e: self.after_idle(self._typed))
@@ -183,6 +215,51 @@ class CuePage(BlockPage):
         self.other = theme.button(r, "", lambda: self.ws.show_block())
         self.other.pack(side="right")
         self.low = r
+
+    def show(self, cue_id: str):
+        """Another cue on the same page."""
+        if cue_id != self.row_id:
+            self.commit()
+            self.row_id, self.warnings.key = cue_id, (self.track, cue_id)
+            self.box.mark_set("insert", "1.0")
+        self.sync()
+
+    def edit(self, cue_id: str):
+        self.box.focus_set()
+        self.box.see("insert")
+
+    # ---- height of the text box -------------------------------------------------------------------------------------
+    def squeeze(self):
+        self._fit_soon()
+
+    room_changed = squeeze
+
+    def _fit_soon(self):
+        if self._fit_job is None:
+            self._fit_job = self.after_idle(self._fit)
+
+    def _fit(self):
+        """As high as its text, at most what the rest of the page leaves free in the panel, at least BOX_H."""
+        self._fit_job = None
+        text, k = self.box._textbox, self.ws.scale
+        if text.winfo_width() <= 1:                # not on the screen yet; <Configure> comes
+            return
+        lines = int(self.tk.call(text, "count", "-update", "-displaylines", "1.0", "end-1c") or 0) + 1
+        line = int(self.tk.call("font", "metrics", text.cget("font"), "-displayof", text, "-linespace"))
+        need = lines * line + 2 * int(str(text.cget("pady"))) + 2 * round(6 * k) + 2       # 6: corner radius, the air CTk leaves
+        if self.ws.zen:
+            room = self.ZEN_PART * self.ws.winfo_height()
+        else:
+            room = self.ws.panel._parent_canvas.winfo_height() - (self.winfo_reqheight() - self.box.winfo_reqheight()) - 4
+        height = round(max(min(need, room), self.BOX_H[self.ws.low] * k) / k)
+        if height != self.box.cget("height"):
+            self.box.configure(height=height)
+            self.box.after_idle(lambda: self.box.see("insert") if self.box.winfo_exists() else None)
+
+    def destroy(self):
+        if self._fit_job is not None:
+            self.after_cancel(self._fit_job)
+        super().destroy()
 
     def _typed(self):
         text = self.box.get("1.0", "end-1c")
@@ -201,12 +278,16 @@ class CuePage(BlockPage):
             return
         super().sync()
         if self.box.get("1.0", "end-1c") != self.data["text"]:
-            self.box.delete("1.0", "end")
-            self.box.insert("1.0", self.data["text"])
+            put_text(self.box, self.data["text"])
+        for b, n in zip(self.steps, (-1, 1)):
+            state = "normal" if self.model.cue_beside(self.row_id, n) and not self.ws.rec.busy else "disabled"
+            if state != b.cget("state"):           # configure() draws it anew, at every key
+                b.configure(state=state)
         self._budget()
         self.setup.sync()
         self.other.configure(text=f"{source_name(self.model)}  ›")
         self._area()
+        self._fit_soon()
 
     def _budget(self):
         b, nxt = self.model.cue_budget(self.row_id), self.model.next_cue(self.row_id)

@@ -5,10 +5,12 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-12 10:48
-  updated: 2026-12-14 13:07
+  updated: 2026-12-24 19:43
 ---
 
 # vfast GUI packaging: PyInstaller + NSIS
+
+vfast Editor has its own build (`build-editor.bat`, `gui/editor.spec`, a zip, `bin/` beside the exe): "Phase 9 as built" in [[vfast-editor-clips]].
 
 Verified end-to-end in session (2026-09-12): built `dist/vfast.exe` via PyInstaller, then
 `vfast-setup.exe` via NSIS, from a clean `venv-gui` (PyInstaller wasn't installed — added
@@ -122,3 +124,4 @@ shared ffmpeg build. vfast.exe launch time not measured.
 - 2026-12-03 10:41: Frozen exe failed arnndn ("Failed to open model file ..._MEI*/bin/models/rnnoise-general.rnnn"): `vfast.spec` datas never listed the model (dev reads `bin/models/` directly, so it looked fine). Added `(bin/models/rnnoise-general.rnnn, 'bin/models')`. User rebuilt with it; any new runtime data file under `bin/` must be added to `datas` too. See [[denoise-voice-presets]].
 - 2026-11-04 07:25: Added `build.bat` at the repo root (`build.bat` = exe + installer, `exe` = exe only, `nopip` = skip pip install; checks venv-gui and bin/*.exe, finds makensis in PATH or Program Files (x86)). Ran `build.bat nopip exe`: `dist/vfast.exe` (0.1.2) built in ~4 min with the new range_nav/preview_options modules inside; installer not rebuilt, exe not click-tested. `yt2s/build.bat` is a different app.
 - 2026-12-14 13:07: Added the Rust-rewrite / onedir assessment.
+- 2026-12-24 19:43: `get_bin_dir()` looks beside the exe first (vfast Editor); `vfast.exe` and the recorder still use the packed `bin/`, not rebuilt since.

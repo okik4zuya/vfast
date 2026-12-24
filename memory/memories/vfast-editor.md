@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T1
   created: 2026-12-23 11:56
-  updated: 2026-12-23 21:11
+  updated: 2026-12-24 20:05
 ---
 
 # vfast Editor - plan
@@ -220,6 +220,15 @@ Proposed by Claude, user did not object, never explicitly confirmed (mention whe
 - Read-only folder: tell the user when the video is OPENED, not when saving fails.
 - Specs of the old panels are not imported.
 
+### Outside the video's folder (checked in code and on disk, 2026-12-24)
+- `%APPDATA%\vfast\settings.json` (20 KB, more than half of it the lists of ElevenLabs voices and models), shared with vfast and the recorder: `editor_recent` (8), `editor_last_dir`,
+  `editor_positions` (50). Same file for the zip and for running from source; nothing is kept in the program's folder.
+- `%TEMP%\vfast-editor-live-*`, `vfast-editor-render-*`: removed when done; a program or test that was ended by force leaves them (11 found, practically empty).
+- `%LOCALAPPDATA%\mpv\cache`: mpv's own shader cache.
+- Registry: `HKCU\Environment` (the ElevenLabs key); `HKCU\Software\Classes\SystemFileAssociations` only after `register.bat`.
+- `unregister.bat` leaves `settings.json` and the key.
+- **The embedded mpv is started without `--no-config`, so it reads the user's `%APPDATA%\mpv\mpv.conf` and `input.conf` (both exist on this PC):** the preview can differ on another PC. Seen in the code, effect not tested.
+
 ### Saving
 - `SpecSession` as in the other panels: written ~0.5 s after the last change, atomically (temp file, then replace), and flushed when switching video or closing.
   A crash loses at most that last change. An unreadable file is moved to `.bak`.
@@ -325,6 +334,7 @@ vfast-editor/  vfast-editor.exe, _internal/, bin/ (ffmpeg, ffprobe, mpv, models)
 - Voice source: the TTS route is still undecided ([[voiceover-engines]]). The editor can start with Recorded only.
 
 ## Change log
+- 2026-12-24 20:05: "Files on disk": what is kept outside the video's folder, mpv reads the user's own config.
 - 2026-12-23 21:11: Status: the window runs on clips now, see [[vfast-editor-clips]].
 - 2026-12-23 14:47: Points to [[vfast-editor-clips]] for everything after phase 3.
 - 2026-12-23 14:21: Phase 3 built and tested (cues, recording, playing, ElevenLabs, Settings); handoff to phase 4.

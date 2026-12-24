@@ -16,11 +16,14 @@ from core.edit_render import RenderError
 from core.live_overlay import LiveOverlay
 from core.overlay_assets import effect_size, image_size
 from core.play import play
+from core.sidecar import sidecar_path
 from core.timeline_player import TimelinePlayer
 from core.voiceover import clip_path
 from editor import preview, recent, theme, trouble
 from editor.cue_player import CuePlayer
+from editor.edit_timeline import focus_is_text
 from editor.eleven import Eleven
+from editor.inspector.script import ScriptPage
 from editor.layout import Layout
 from editor.recording import Mics, Recording
 from editor.render_job import RenderJob
@@ -31,6 +34,7 @@ from editor.waves import Waves
 VIDEOS = [("Videos", "*.mp4 *.mkv *.mov *.m4v *.webm *.avi"), ("All files", "*.*")]
 IMAGES = [("Images", "*.png *.jpg *.jpeg *.webp *.bmp"), ("All files", "*.*")]
 PUSH_MS = 120             # the preview follows a change this fast
+TYPING_S = 2.0            # s without a change before a change from outside is shown to someone who is typing
 STEPS_S = 0.6             # s: frame steps this close together are counted here, the player is still on its way
 
 
@@ -90,13 +94,15 @@ class Workspace(Layout):
         self.stage.set_video_size(src.width, src.height)
         self.timeline.set_fps(float(src.fps))
         model.on_change, model.on_select, model.on_saved = self._changed, self._selected, self.refresh_header
+        model.on_outside = self._came_from_outside
         self.timeline.refresh()
         self._follow_waves()
         self.show_selected()
         self.t = self._on_frame(min(recent.position(src.path), max(model.total - 0.5, 0.0)))
         self.timeline.set_playhead(self.t)
         self._load_job = self.after(60, self._load_player)
-        self.watch = Watch(post, self.after, self.after_cancel, self._files, self._files_changed)
+        self.watch = Watch(post, self.after, self.after_cancel, self._files, self._files_changed,
+                           sidecar_path(src.path, cs.EDIT), self._look_outside)
 
     # ---- player ----------------------------------------------------------------------------------------------
     def _load_player(self):
@@ -246,6 +252,30 @@ class Workspace(Layout):
         if names:
             self.toast(f"{names[0]}{f' and {len(names) - 1} more' if len(names) > 1 else ''} is gone. "
                        f"{'The ! button beside Undo' if self.zen else 'The Project page (Esc)'} says what to do.")
+
+    def _look_outside(self, stamp):
+        """Another program (Claude) changed the edit's file. It waits for a moment in which nothing is being done; saving here
+        takes it in too, so nothing is lost by waiting."""
+        m = self.model
+        if stamp is None or stamp == m._disk[0] or self.rec.busy or self.timeline.dragging or self.moving or m.save_state == "saving":
+            return
+        if focus_is_text(self) and time.monotonic() - m.changed_at < TYPING_S:
+            return
+        m.take_outside()
+
+    def _came_from_outside(self, merged):
+        """Short: in the smallest window there is room for about 55 letters."""
+        if merged is None:
+            self.toast("The changed edit file is unusable. Yours stays.")      # the other one is kept as .bak
+            return
+        n, kept = len(merged.cues), len(merged.kept)
+        what = f"{n} cue{'s' if n != 1 else ''}{' and more' if merged.other else ''}" if n else "The edit was" if merged.other else ""
+        said = [f"{what} updated from the file."] if what else []
+        if kept or merged.kept_other:
+            said.append(f"{kept} of yours kept." if kept else "Your changes were kept.")
+        elif what:
+            said.append("Ctrl+Z undoes it.")
+        self.toast(" ".join(said))
 
     def _selected(self):
         self._sync_still()
@@ -432,6 +462,27 @@ class Workspace(Layout):
 
     def _cue_start(self, cue_id: str) -> float | None:
         return cs.cue_start(self.model.row("voice", cue_id), self.model.seq)
+
+    def step_cue(self, n: int):
+        """Ctrl+Up / Down and the buttons beside "Cue 8": the cue before / after, and the playhead at its start."""
+        if self.rec.busy:
+            self.toast("Stop the recording first.")
+            return
+        typing, cid = focus_is_text(self), self.model.cue_beside(self.cue_id, n, self.t)
+        if cid is None:
+            self.toast(("There is no cue before it." if n < 0 else "There is no cue after it.") if self.model.rows("voice") else
+                       "There are no cues yet.")
+            return
+        self.show_block("voice", cid)
+        self.go_cue(cid)
+        if typing or isinstance(self.page, ScriptPage):
+            self.page.edit(cid)
+
+    def go_cue(self, cue_id: str):
+        """The playhead at its start; one without a place leaves it where it is."""
+        start = self._cue_start(cue_id)
+        if start is not None:
+            self.seek(start)
 
     def record(self):
         cid = self.cue_id
@@ -638,6 +689,8 @@ class Workspace(Layout):
             return
         if self.moving:
             self.end_move()
+        elif isinstance(self.page, ScriptPage):
+            self.page.close()
         elif self.zen and not self.model.selected and not self.zen.opened:
             self.set_zen(False)
         else:

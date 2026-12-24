@@ -86,6 +86,7 @@ class WindowBase(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         os.environ.pop("ELEVENLABS_API_KEY", None)                         # patch.dict brings it back
+        self.addCleanup(setattr, tk, "_default_root", tk._default_root)
         self.new_window()
         self.addCleanup(self.close)
 
@@ -99,6 +100,8 @@ class WindowBase(unittest.TestCase):
 
     def new_window(self):
         from editor.window import EditorWindow
+        # a window that other tests left open (test_cut_panel) would get the pictures of this one
+        tk._default_root = None
         try:
             self.win = EditorWindow()
         except tk.TclError as exc:
@@ -837,11 +840,11 @@ class SavingAndRendering(WindowBase):
 
     def test_menu(self):
         labels = [self.ws.menu.entrycget(i, "label") for i in range(self.ws.menu.index("end") + 1)]
-        self.assertEqual(labels, ["Open video…", "Open file location", "Settings", "Zen mode", "Keyboard shortcuts", "About"])
-        self.ws.menu.invoke(5)
+        self.assertEqual(labels, ["Open video…", "Open file location", "Script", "Settings", "Zen mode", "Keyboard shortcuts", "About"])
+        self.ws.menu.invoke(6)
         self.pump()
         self.assertIn("vfast Editor 0.1.0", self.text())
-        self.ws.menu.invoke(4)
+        self.ws.menu.invoke(5)
         self.pump()
         self.assertIn("Ctrl + Z", self.text())
         with mock.patch("editor.window.filedialog.askopenfilenames", return_value=(self.other,)):

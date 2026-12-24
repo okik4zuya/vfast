@@ -164,6 +164,29 @@ class EditSession(SpecSession):
         super().__init__(EDIT, schedule, cancel, **{"reader": lambda video: read_edit(video, media()), **kw})
 
 
+# ---- the file while it is open --------------------------------------------------------------------------------------
+def stamp(path: str) -> tuple | None:
+    """Tells one state of the file from another; None = it is not there."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size, st.st_ino
+
+
+def read_outside(path: str) -> dict | None:
+    """An edit that another program wrote. None = something in it cannot be used: taking the rest would lose that."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict) or raw.get("version") != SPEC_VERSION:
+        return None
+    spec, warns = sanitize_edit(raw)
+    return None if warns else spec
+
+
 # ---- files ------------------------------------------------------------------------------------------------------
 def store_path(video: str, path: str) -> str:
     """Relative for a file in the video's folder or below it (the folder can be moved as a whole), else the full path."""

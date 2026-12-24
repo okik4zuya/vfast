@@ -10,6 +10,7 @@ from editor.inspector.clip import ClipPage, ClipsPage
 from editor.inspector.overlay import OverlayPage
 from editor.inspector.project import AboutPage, ProjectPage, ShortcutsPage
 from editor.inspector.render import RenderPage
+from editor.inspector.script import ScriptPage
 from editor.inspector.settings import SettingsPage
 from editor.inspector.voice import CuePage
 from editor.stage import Stage
@@ -17,7 +18,9 @@ from editor.zen import Zen
 
 PAGES = {"clips": ClipPage, "overlay": OverlayPage, "voice": CuePage}
 PANEL_W = 268
-ZEN_ENTRY = 3             # its place in the ... menu
+SCRIPT_W, SCRIPT_MIN = 460, 300        # inside of the Script page; narrower in a small window:
+VIDEO_W = 380             # what it leaves to the video
+ZEN_ENTRY = 4             # its place in the ... menu
 LOW_H = 620               # a window lower than this gives the panel every pixel that is only air elsewhere
 
 
@@ -45,10 +48,14 @@ class Layout(ctk.CTkFrame):
         ctk.CTkFrame(side, fg_color=theme.LINE, width=1, corner_radius=0).pack(side="left", fill="y")
         self.panel = ctk.CTkScrollableFrame(side, fg_color=theme.BG, width=PANEL_W - 28, corner_radius=0,
                                             scrollbar_button_color=theme.LINE, scrollbar_button_hover_color=theme.RAISED)
-        self.panel.pack(side="left", fill="y", expand=True, padx=(8, 0), pady=6)
+        self._pack_panel()
         self._build_bottom()
         self.panel.bind("<Configure>", lambda e: self.zen and self.zen.soon(), add="+")
+        self.panel._parent_canvas.bind("<Configure>", lambda e: self.page and self.page.room_changed(), add="+")
         self.bind("<Configure>", self._sized, add="+")
+
+    def _pack_panel(self):
+        self.panel.pack(side="left", fill="y", expand=True, padx=(8, 0), pady=2 if self.low else 6)     # not pack_configure: that is its inside
 
     def _build_header(self):
         bar = ctk.CTkFrame(self, fg_color=theme.BG, corner_radius=0, height=46)
@@ -73,6 +80,7 @@ class Layout(ctk.CTkFrame):
         self.retry = theme.button(bar, "Try again", self.save_again, "soft")
         self.menu = theme.menu(self)
         for text, key, command in (("Open video…", "Ctrl+O", self.open_other), ("Open file location", "", self.open_location),
+                                   ("Script", "", self.show_script),
                                    ("Settings", "Ctrl+,", lambda: self.show_page(SettingsPage)),
                                    ("Zen mode", "F11", self.toggle_zen),
                                    ("Keyboard shortcuts", "F1", lambda: self.show_page(ShortcutsPage)),
@@ -112,11 +120,16 @@ class Layout(ctk.CTkFrame):
 
     def _sized(self, event):
         low = event.height < LOW_H * self._get_widget_scaling()
-        if event.widget is not self and event.widget is not self._canvas or low == self.low:
+        if event.widget is not self and event.widget is not self._canvas:
+            return
+        if self.page is not None and self.page.FILLS:
+            self.page.set_width(self.page_width)
+        if low == self.low:
             return
         self.low = low
         self.header.configure(height=38 if low else 46)
-        self.panel.pack(side="left", fill="y", expand=True, padx=(8, 0), pady=2 if low else 6)     # not pack_configure: that is its inside
+        if self.page is None or not self.page.FILLS:
+            self._pack_panel()
         self.timeline.pack_configure(pady=(0, 4) if low else (2, 8))
         if self.page is not None:
             self.page.squeeze()
@@ -125,6 +138,11 @@ class Layout(ctk.CTkFrame):
     @property
     def scale(self) -> float:
         return self._get_widget_scaling()
+
+    @property
+    def page_width(self) -> int:
+        """Of a page that fills the panel."""
+        return round(min(SCRIPT_W, max(self.winfo_width() / self.scale - VIDEO_W, SCRIPT_MIN)))
 
     def popup_menu(self, button):
         self._popup(lambda: theme.popup(self.menu, button))
@@ -158,13 +176,24 @@ class Layout(ctk.CTkFrame):
             self.page.commit()
             self.page.destroy()
             self.page, self.project_open = None, False      # building the next one lets Tk run idle calls: they must not find this one
-        self.page = cls(self.panel, self, *args)
-        self.page.pack(fill="x", padx=(2, 4))
+        if cls.FILLS:
+            self.panel.pack_forget()
+            page = cls(self.side, self, *args)
+            page.pack(side="left", fill="both", expand=True, padx=(10, 2), pady=6)
+        else:
+            self._pack_panel()
+            page = cls(self.panel, self, *args)
+            page.pack(fill="x", padx=(2, 4))
+        self.page = page
         self.page.sync()
         self.panel._parent_canvas.yview_moveto(0)
         self.refresh_header()
         if self.zen:
             self.zen.page_shown()
+
+    def show_script(self):
+        if not isinstance(self.page, ScriptPage):
+            self.show_page(ScriptPage)
 
     def show_project(self):
         self.show_page(ProjectPage)
@@ -196,13 +225,18 @@ class Layout(ctk.CTkFrame):
 
     def show_selected(self):
         key = self.model.selected
-        if len(self.model.selected_clips) > 1:
+        if isinstance(self.page, ScriptPage) and not self.page.leaving and (key is None or key[0] == "voice"):
+            self.page.follow()                     # it stays until ✕, Esc, or a clip or overlay is chosen
+        elif len(self.model.selected_clips) > 1:
             if isinstance(self.page, ClipsPage):
                 self.page.sync()
             else:
                 self.show_page(ClipsPage)
         elif key and key[0] == "clips" and isinstance(self.page, ClipPage):
             self.page.show(key[1])                 # the same page: Split, Split, Delete goes quickly
+        elif key and key[0] == "voice" and isinstance(self.page, CuePage):
+            self.page.show(key[1])                 # so does cue after cue
+            self.panel._parent_canvas.yview_moveto(0)
         elif key:
             self.show_page(PAGES[key[0]], *key)
         else:

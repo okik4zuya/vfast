@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-24 11:11
+  updated: 2026-12-24 20:05
 ---
 
 # vfast — To-Do
@@ -167,12 +167,21 @@ metadata:
 - [x] vfast Editor small phase: merge several files at once, each clip as a file, mute per clip / all, one frame back / on with , and . - see [[vfast-editor-merge-split-audio]]
 - [x] vfast Editor small phase: user tried it and committed (cd6e324) - see [[vfast-editor-merge-split-audio]]
 - [x] vfast Editor: zen mode, trial and build - see [[vfast-editor-zen-mode]]
-- [ ] vfast Editor zen mode: user click-test, then commit - see [[vfast-editor-zen-mode]]
+- [x] vfast Editor zen mode: committed by the user (69f3bc6) - see [[vfast-editor-zen-mode]]
+- [ ] vfast Editor zen mode: user click-test (not reported) - see [[vfast-editor-zen-mode]]
 - [x] Timeline: when zoomed in, the whole timeline moves on with the playhead (was: only the playhead) - see [[timeline-migration]]
 - [x] Timeline paging fix: user tries it in the editor - see [[timeline-migration]]
-- [ ] Timeline paging fix: commit (`gui/widgets/timeline_view.py`, `gui/tests/test_timeline_view.py`), apart from zen mode - see [[timeline-migration]]
-- [ ] vfast Editor phase 9: right-click a video in Explorer -> "Edit with vfast Editor", script to add and one to remove it - see [[vfast-editor-clips]]
-- [ ] vfast Editor phase 9: onedir build + zip, bin/ beside the exe, vfast_clips.lua inside - see [[vfast-editor-clips]], [[vfast-editor]]
+- [x] Timeline paging fix: committed by the user with zen mode (69f3bc6) - see [[timeline-migration]]
+- [x] vfast Editor: cue text box that grows, Ctrl+↑/↓, Script page - see [[vfast-editor-script-page]]
+- [ ] vfast Editor script writing: user click-test, then commit (with core/cueplan.py) - see [[vfast-editor-script-page]]
+- [x] vfast Editor: take in changes of .edit.json from outside, core/cuetool.py, skill vfast-voiceover - see [[vfast-editor-outside-changes]]
+- [ ] vfast Editor changes from outside: restart the editor, user click-test with a real revision by Claude, then commit (vfast and claude-skills) - see [[vfast-editor-outside-changes]]
+- [ ] Skill vfast-voiceover: learn the style from the finished paper-dcl cues, when the user asks - see [[vfast-editor-outside-changes]]
+- [ ] `test_editor_zen_e2e` `test_recording_and_moving`: failed once in 5 lone runs; let it wait for the overlay's page before "Move on the video" - see [[vfast-editor-script-page]]
+- [x] vfast Editor phase 9: right-click a video in Explorer -> "Edit with vfast Editor", script to add and one to remove it - see [[vfast-editor-clips]]
+- [x] vfast Editor phase 9: onedir build + zip, bin/ beside the exe, vfast_clips.lua inside - see [[vfast-editor-clips]], [[vfast-editor]]
+- [ ] vfast Editor zip: user click-test of the extracted program (real microphone, `register.bat`, right-click entry, `unregister.bat`), then commit - see [[vfast-editor-clips]]
+- [ ] vfast Editor: decide whether the embedded mpv should ignore the user's own mpv.conf / input.conf (`--no-config`) - see [[vfast-editor]]
 - [x] gui/: embedded mpv mouse input — mpv's --wid window was WS_DISABLED; now enabled, click video = play/pause, OSC buttons/seekbar clickable, Tk keeps keyboard focus; real-click + 3 real-mpv tests - see [[cut-panel-mpv-embed]]
 - [x] Commit the embedded-mpv mouse fix (mpv_embed.py, mpv_ipc.py, tests/test_mpv_input.py) after the user tries it
 - [ ] gui/: user to try click-to-pause + OSC buttons in the real app (restart vfast first) on Cut/Trim/Overlay/Effects/Voiceover - see [[cut-panel-mpv-embed]]

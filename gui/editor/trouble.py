@@ -2,6 +2,7 @@
 import errno
 import os
 import shutil
+import sys
 import tempfile
 
 from core.paths import ffmpeg_path, ffprobe_path, get_bin_dir, mpv_path
@@ -16,6 +17,9 @@ def missing_tools(paths=None) -> list[str]:
 
 
 def tools_text(names: list[str]) -> str:
+    if getattr(sys, "frozen", False) and not os.path.isdir(get_bin_dir()):
+        return (f"The folder {get_bin_dir()} is missing. If you started the editor from inside the zip: extract the whole zip first, "
+                "then start vfast-editor.exe from the extracted folder.")
     return (f"Missing in the bin folder: {', '.join(names)}. The editor cannot work without {'it' if len(names) == 1 else 'them'}. "
             f"Put {'it' if len(names) == 1 else 'them'} back into {get_bin_dir()} and try again.")
 

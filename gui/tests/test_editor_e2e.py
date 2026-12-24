@@ -70,22 +70,30 @@ class WholeJob(unittest.TestCase):
 
     # ---- driving a window under its own mainloop ---------------------------------------------------------------
     def run_window(self, script):
+        """Also when other tests left a window open (test_cut_panel): that one must not get the pictures of this window, and Tk's
+        mainloop would go on until it is closed as well."""
         from editor.window import EditorWindow
+        self.addCleanup(setattr, tk, "_default_root", tk._default_root)
+        tk._default_root = None
         try:
             self.win = EditorWindow()
         except tk.TclError as exc:
             self.skipTest(f"no display: {exc}")
         failed = []
 
+        def end():
+            self.win.on_close()
+            self.win.quit()
+
         def step(gen):
             try:
                 wait = next(gen)
             except StopIteration:
-                self.win.on_close()
+                end()
                 return
             except BaseException as exc:
                 failed.append(exc)
-                self.win.on_close()
+                end()
                 return
             self.win.after(int(wait * 1000), step, gen)
 

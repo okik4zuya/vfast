@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-24 10:36
+  updated: 2026-12-24 19:43
 ---
 
 # vfast — Memory Index
@@ -30,13 +30,18 @@ metadata:
 - [voiceover-engines.md](memories/voiceover-engines.md) — voice sources compared (sourced 2026-12-17); ElevenLabs + Recorded + edge-tts; Recorded R1+R2 built, E1-E3 planned
 - [timeline-migration.md](memories/timeline-migration.md) — Trim/Cut/Overlay onto the new timeline: plan, shared interactions, phases 1-3 (Trim, Cut) done; pending render-merge idea
 - [vfast-editor.md](memories/vfast-editor.md) — vfast Editor, separate one-timeline app: phases 1-3 built (engine, window, voice), rules of the run, plan; later phases in vfast-editor-clips
-- [vfast-editor-clips.md](memories/vfast-editor-clips.md) — vfast Editor on a clip timeline: phases 4-8 as built (EDL preview, clip engine, window, arranging, finish), handoff to phase 9
+- [vfast-editor-clips.md](memories/vfast-editor-clips.md) — vfast Editor on a clip timeline: phases 4-9 as built (EDL preview, clip engine, window, arranging, finish, packaging as a zip)
 - [vfast-editor-voice-edit.md](memories/vfast-editor-voice-edit.md) — plan (not built): trim / split / speed / fit for a cue's voice, beside re-recording takes
 - [vfast-editor-merge-split-audio.md](memories/vfast-editor-merge-split-audio.md) — built: merge several files, each clip as a file, mute, frame steps; add audio is a plan; order of the phases before packaging
-- [vfast-editor-zen-mode.md](memories/vfast-editor-zen-mode.md) — zen mode (built, uncommitted): F11, floating timeline, H; trial numbers, rules, traps, gaps
+- [vfast-editor-zen-mode.md](memories/vfast-editor-zen-mode.md) — zen mode (built, committed 69f3bc6): F11, floating timeline, H; trial numbers, rules, traps, gaps
+- [vfast-editor-script-page.md](memories/vfast-editor-script-page.md) — voiceover workflow (plan, core/cueplan.py), growing cue box, Ctrl+↑/↓, Script page; typing delay, traps
+- [vfast-editor-outside-changes.md](memories/vfast-editor-outside-changes.md) — editor reloads what Claude writes to .edit.json, core/cuetool.py, skill vfast-voiceover, tests on a hidden desktop
 
 ## Change log
 
+- 2026-12-24 19:43: [[vfast-editor-clips]] line: phase 9 done.
+- 2026-12-24 17:10: Added [[vfast-editor-outside-changes]].
+- 2026-12-24 13:10: Added [[vfast-editor-script-page]].
 - 2026-12-24 10:36: [[vfast-editor-zen-mode]] line: built.
 - 2026-12-24 08:29: Added [[vfast-editor-merge-split-audio]] and [[vfast-editor-zen-mode]] (plans only).
 - 2026-12-24 08:19: Added [[vfast-editor-voice-edit]] (plan only).

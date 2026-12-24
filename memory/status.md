@@ -5,25 +5,32 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-24 11:11
+  updated: 2026-12-24 20:05
 ---
 
 # vfast — Status
 
 ## Current state
 
-**2026-12-24 11:11. HEAD cd6e324, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.**
-- **vfast Editor 0.1.0: phases 1-8 committed (8 = Finish, 7ff9bf3)**: Draft 480p, marks for an old result, keyboard and low-window pass, messages for missing tools / microphone / full disk / lost files / second window, long clips cached in pieces of a minute (52 min: a small change 61 s draft, 134 s full). Click-test by the user open. Packaging (phase 9) not started, handoff written - [[vfast-editor-clips]].
+**2026-12-24 20:05. HEAD 69f3bc6, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.**
+- **vfast Editor 0.1.0: phases 1-8 committed (8 = Finish, 7ff9bf3), phase 9 (packaging) built, uncommitted: `dist/vfast-editor-0.1.0.zip`, `build-editor.bat`**: Draft 480p, marks for an old result, keyboard and low-window pass, messages for missing tools / microphone / full disk / lost files / second window, long clips cached in pieces of a minute (52 min: a small change 61 s draft, 134 s full). Zip tested from an extracted copy (then built again with `register.bat` / `unregister.bat`), 774 tests, click-test by the user open - [[vfast-editor-clips]].
 - **Small phase done, tried by the user, committed (cd6e324):** several files at once, each clip as a file, mute, frame steps - [[vfast-editor-merge-split-audio]]. 696 tests.
-- **Zen mode built, uncommitted, waits for the user's click-test** - [[vfast-editor-zen-mode]]. 717 tests.
-- **Timeline paging bug fixed (zoomed in, playing), tried by the user: works; uncommitted** - [[timeline-migration]].
-- To build next: packaging, now with a right-click entry in Explorer - [[vfast-editor-clips]]. Put off, plan only: [[vfast-editor-voice-edit]].
+- **Zen mode built, committed (69f3bc6); click-test not reported** - [[vfast-editor-zen-mode]]. 717 tests.
+- **Timeline paging bug fixed (zoomed in, playing), tried by the user: works; committed (69f3bc6)** - [[timeline-migration]].
+- **Script writing built, uncommitted, not click-tested:** cue box that grows, Ctrl+↑/↓ from cue to cue, Script page with all cues, `core/cueplan.py`; also fixed: typing in a cue without its clip broke it - [[vfast-editor-script-page]]. 743 tests.
+- **Changes from outside built, uncommitted, not click-tested:** the open editor takes in what Claude writes to `.edit.json`; `core/cuetool.py` and the skill `vfast-voiceover` use it - [[vfast-editor-outside-changes]].
+- No phase left. Put off, plan only: [[vfast-editor-voice-edit]].
+- Found, nothing changed: the embedded mpv reads the user's own `mpv.conf`; where the editor keeps data - "Files on disk" in [[vfast-editor]].
 - Trim / Cut on the new timeline, not click-tested by the user - [[timeline-migration]].
 - Waiting for the user: TTS route [[voiceover-engines]], speed-up phase 3 [[cut-speed-ranges]], listening [[denoise-voice-presets]].
 - Open click-tests and rebuilds - [[todo-list]].
 
 ## Archive
 
+- 2026-12-24 20:05: session end - the scripts of the zip merged into `register.bat` / `unregister.bat`, zip built again; where data is kept written down - [[vfast-editor-clips]], [[vfast-editor]].
+- 2026-12-24 19:43: vfast Editor phase 9 (packaging as a zip) built and tested, uncommitted - [[vfast-editor-clips]].
+- 2026-12-24 17:10: reload of outside changes, cue tool and skill vfast-voiceover built and tested; window tests now run on a hidden desktop - [[vfast-editor-outside-changes]].
+- 2026-12-24 13:13: session end - script writing in vfast Editor (growing cue box, Ctrl+↑/↓, Script page) built and tested, uncommitted; click-test list given to the user - [[vfast-editor-script-page]].
 - 2026-12-24 10:36: session end - vfast Editor zen mode built and tested, uncommitted; right-click entry added to the packaging plan - [[vfast-editor-zen-mode]], [[vfast-editor-clips]].
 - 2026-12-24 09:43: vfast Editor phase 8 (7ff9bf3) and the small phase (cd6e324) committed - [[vfast-editor-clips]], [[vfast-editor-merge-split-audio]].
 - 2026-12-23 22:41: vfast Editor phase 7 (arranging) done, later committed as 8b397ad - [[vfast-editor-clips]].

@@ -24,11 +24,15 @@ class Page(ctk.CTkFrame):
         self.build()
 
     closable = True
+    FILLS = False                      # True: takes the whole panel, wider, and scrolls by itself
     BOX_H = (0, 0)                     # height of the text box (self.box) in a normal and in a low window
 
     def squeeze(self):
         if hasattr(self, "box"):
             self.box.configure(height=self.BOX_H[self.ws.low])
+
+    def room_changed(self):
+        """The panel has another height."""
 
     def build(self):
         pass

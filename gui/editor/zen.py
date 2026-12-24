@@ -253,7 +253,8 @@ class Zen:
         self._put("foot", ws.foot, timeline, relx=0, rely=1, anchor="sw", relwidth=1)
         k, w, h = ws.scale, max(ws.winfo_width(), 1), max(ws.winfo_height(), 1)
         low = ws.foot.winfo_reqheight() + GAP
-        tall = min(page.winfo_reqheight() + round((4 if ws.low else 12) * k) + 2, max(h - low - GAP, 60))
+        most = max(h - low - GAP, 60)
+        tall = most if page.FILLS else min(page.winfo_reqheight() + round((4 if ws.low else 12) * k) + 2, most)
         wide = ws.side.winfo_reqwidth()
         if not panel and focus_is_text(ws):            # what is typed must not go into something nobody sees
             self.win.focus_set()

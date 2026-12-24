@@ -1,16 +1,16 @@
 ---
 name: vfast-editor-zen-mode
-description: Zen mode of vfast Editor (built 2026-12-24, uncommitted) - video fullscreen (F11, button, menu), timeline floats at the bottom on pause or hover, panel follows the selection, H hides both; trial numbers, how it is built, differences from the plan, gaps
+description: Zen mode of vfast Editor (built 2026-12-24, committed 69f3bc6) - video fullscreen (F11, button, menu), timeline floats at the bottom on pause or hover, panel follows the selection, H hides both; trial numbers, how it is built, differences from the plan, gaps
 metadata:
   type: project
   tier: T1
   created: 2026-12-24 08:29
-  updated: 2026-12-24 10:36
+  updated: 2026-12-24 12:05
 ---
 
 # vfast Editor - zen mode
 
-Status: **built 2026-12-24, uncommitted, not click-tested by the user.** Read "As built" first; the plan below it stays as the reason why. Builds on [[vfast-editor-clips]].
+Status: **built 2026-12-24, committed (69f3bc6), not click-tested by the user.** Read "As built" first; the plan below it stays as the reason why. Builds on [[vfast-editor-clips]].
 
 ## Trial (2026-12-24, 1366x768 at 100 %, real mpv; nothing of the plan had to change)
 - Pointer: `winfo_pointerxy` is right over mpv too (15 us a call); `WindowFromPoint` + `GetAncestor` tells whether our window is what is seen there.
@@ -99,6 +99,7 @@ Code: `editor/layout.py` is a grid of header / stage + panel / bottom (stage and
 - Tests: focus dependent window tests fail now and then when three groups run at once; rerun those alone.
 
 ## Change log
+- 2026-12-24 12:05: Committed by the user (69f3bc6).
 - 2026-12-24 10:36: Session end: open question added.
 - 2026-12-24 10:14: Trial done, built, tests written; differences, gaps and files.
 - 2026-12-24 09:45: Z13, a button.

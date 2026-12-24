@@ -62,6 +62,18 @@ This produces `dist\vfast.exe` and `vfast-setup.exe` (needs [NSIS](https://nsis.
 The app version lives in one place, `gui/VERSION`; the About tab, the installer and the exe all
 read it.
 
+## vfast Editor
+
+A separate program: one video on one timeline (split, reorder, speed, text / blur / image, voiceover), rendered once.
+
+```
+venv-gui\Scripts\python gui\editor_main.py [video]      run from source
+build-editor.bat [nopip] [nozip]                         dist\vfast-editor\ and dist\vfast-editor-<version>.zip
+```
+
+The zip holds one folder that runs from anywhere after extracting; its `README.txt`, `register.bat` (Desktop shortcut and Explorer's
+right-click menu) and `unregister.bat` come from `gui/editor-zip/`. The version is in `gui/EDITOR_VERSION`.
+
 ## Layout
 
 | Path | Holds |
