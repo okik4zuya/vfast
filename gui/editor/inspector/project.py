@@ -16,7 +16,7 @@ class ProjectPage(Page):
         self.length, self.picture = self.value("Length"), self.value("Video")
         self.all_sound = sound_row(self, lambda: self.model.all_clips, "Sound of all clips")
         self.setup = None
-        self.hint = self.text("To take something out: Split (S) where it begins and where it ends, then Delete. Drag the edge of a clip "
+        self.hint = self.text("To take something out: Split (S) where it begins and where it ends, then Delete (D). Drag the edge of a clip "
                               "to bring something back, drag a clip to put it elsewhere. New things are added at the playhead.")
         self.more = theme.button(self, "Add videos at the end…", lambda: self.ws.add_video(end=True), "soft")
         self.more.pack(fill="x", pady=(10, 2))
@@ -66,8 +66,9 @@ class ProjectPage(Page):
 
 KEYS = (("Space", "Play / pause"), ("← / →", "5 s back / on"), ("Shift + ← / →", "1 s back / on"), (", / .", "One frame back / on"),
         ("Home / End", "First / last moment"), ("S", "Split at the playhead"), ("Alt + ← / →", "Move the clip"),
+        ("1 … 8", "Speed of the clip, 8 = 8x"),
         ("Ctrl + C / V", "Copy clips / paste here"),
-        ("I / O", "Start / End of the block"), ("Delete", "Delete the block"), ("R", "Record the cue / stop"), ("Ctrl + ↑ / ↓", "Previous / next cue"),
+        ("I / O", "Start / End of the block"), ("D / Delete", "Delete the block"), ("R", "Record the cue / stop"), ("Ctrl + ↑ / ↓", "Previous / next cue"),
         ("Esc", "Select nothing"),
         ("Ctrl + Z / Y", "Undo / redo"), ("Ctrl + O", "Open video"), ("Ctrl + ,", "Settings"), ("F11", "Zen mode in / out"),
         ("H", "Zen mode: hide / show all"), ("F1", "This list"))

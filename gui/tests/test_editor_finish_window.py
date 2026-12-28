@@ -9,7 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from core.edit_render import Result, default_output  # noqa: E402
+from core.edit_render import Result, default_output, name_problem, named_output  # noqa: E402
 from editor.claim import Claim  # noqa: E402
 from editor.inspector.project import ProjectPage, ShortcutsPage  # noqa: E402
 from editor.inspector.settings import SettingsPage  # noqa: E402
@@ -26,9 +26,9 @@ class Draft(tw.WindowBase):
         test = self
 
         class Fake:
-            def __init__(self, video, spec, on_progress, quality="full"):
+            def __init__(self, video, spec, on_progress, quality="full", output=""):
                 test.asked.append(quality)
-                self.out = default_output(video, quality)
+                self.out = output or default_output(video, quality)
 
             def run(self):
                 if test.result is not None:
@@ -42,6 +42,54 @@ class Draft(tw.WindowBase):
     def make(self, button):
         self.press(button)
         self.pump(0.2)
+
+    def typed(self, name):
+        field = self.ws.page.fields[0]
+        field.entry.delete(0, "end")
+        field.entry.insert(0, name)
+        field._live()
+        self.pump()
+        return field
+
+    def test_the_name_of_the_file(self):
+        self.m.split(20)
+        self.press("Render", self.win)
+        self.assertEqual(self.ws.page.fields[0].entry.get(), "a_edit")
+        button = self.ws.page.body
+        field = self.typed("Bab 1, final")
+        self.assertIs(self.ws.page.body, button)                                # nothing is built anew while typing
+        self.assertEqual(field.entry.get(), "Bab 1, final")
+        self.make("Start")
+        self.assertIn("Bab 1, final.mp4", self.text())
+        self.assertEqual(sorted(n for n in os.listdir(self.dir) if n.endswith(".mp4") and n not in ("a.mp4", "b.mp4")), ["Bab 1, final.mp4"])
+        self.press("Render again")
+        self.assertEqual(self.ws.page.fields[0].entry.get(), "Bab 1, final")
+        self.assertIn("shows this edit already", self.text())
+        self.make("Draft 480p")
+        self.assertTrue(os.path.isfile(os.path.join(self.dir, "Bab 1, final_draft.mp4")))
+        self.press("Render again")
+        self.typed("").commit()                                                 # empty: the usual name
+        self.assertEqual((self.ws.page.fields[0].entry.get(), self.ws.render_name), ("a_edit", ""))
+
+    def test_names_that_cannot_be_used(self):
+        self.press("Render", self.win)
+        with open(os.path.join(self.dir, "other.mp4"), "wb") as f:
+            f.write(b"mine")
+        for name, said in (("a:b", "cannot have"), ("A.mp4", "used in the edit"), ("con", "Windows keeps")):
+            self.typed(name)
+            self.assertIn(said, self.text())
+            self.make("Start")
+            self.make("Draft 480p")
+        self.assertEqual(self.asked, [])
+        self.typed("other")
+        self.assertIn("Another file has this name already", self.text())
+        self.typed("new")
+        self.assertNotIn("already", self.text())
+
+    def test_names(self):
+        self.assertEqual(named_output("x/a.mkv", " b.MP4 "), os.path.join("x", "b.mp4"))
+        self.assertEqual(named_output("x/a.mkv", "", "draft"), default_output("x/a.mkv", "draft"))
+        self.assertEqual([bool(name_problem(n)) for n in ("v1.2", "é & co", "a.", "a?", "LPT1", "x" * 201)], [False, False, True, True, True, True])
 
     def test_draft_then_full_then_an_edit(self):
         self.m.split(20)
@@ -90,9 +138,9 @@ class Draft(tw.WindowBase):
 
 
 class Keys(tw.WindowBase):
-    PLAIN = ("<KeyPress-s>", "<KeyPress-S>", "<Delete>", "<KeyPress-r>", "<KeyPress-R>", "<KeyPress-i>", "<KeyPress-I>", "<KeyPress-o>",
+    PLAIN = ("<KeyPress-s>", "<KeyPress-S>", "<Delete>", "<KeyPress-d>", "<KeyPress-D>", "<KeyPress-r>", "<KeyPress-R>", "<KeyPress-i>", "<KeyPress-I>", "<KeyPress-o>",
              "<KeyPress-O>", "<space>", "<Left>", "<Right>", "<Shift-Left>", "<Shift-Right>", "<Home>", "<End>", "<Alt-Left>", "<Alt-Right>",
-             "<Control-c>", "<Control-v>")
+             "<Control-c>", "<Control-v>", "<KeyPress-1>", "<KeyPress-8>")
 
     def setUp(self):
         super().setUp()
@@ -111,11 +159,11 @@ class Keys(tw.WindowBase):
             with mock.patch.object(self.ws, "record_key") as rec, mock.patch.object(self.ws, "split") as split, \
                     mock.patch.object(self.ws, "delete_selected") as delete, mock.patch.object(self.ws, "mark") as mark, \
                     mock.patch.object(self.ws, "nudge") as nudge, mock.patch.object(self.ws, "copy_clips") as take, \
-                    mock.patch.object(self.ws, "paste_clips") as put:
+                    mock.patch.object(self.ws, "paste_clips") as put, mock.patch.object(self.ws, "speed_clips") as speed:
                 before = self.now()[2:]
                 for seq in self.PLAIN:
                     self.key(seq, find())
-                self.assertEqual([m.call_count for m in (rec, split, delete, mark, nudge, take, put)], [0] * 7, kind)
+                self.assertEqual([m.call_count for m in (rec, split, delete, mark, nudge, take, put, speed)], [0] * 8, kind)
                 self.assertEqual(self.now()[2:], before)
 
     def test_enter_and_escape_end_typing(self):
@@ -175,7 +223,7 @@ class Keys(tw.WindowBase):
         self.mouse("<B1-Motion>", 50, y, state=0x100)
         self.mouse("<B1-Motion>", 80, y, state=0x100)
         self.assertTrue(self.ws.timeline.dragging)
-        for seq in ("<Delete>", "<KeyPress-s>", "<Control-z>", "<Control-v>", "<Alt-Left>", "<Home>", "<F1>"):
+        for seq in ("<Delete>", "<KeyPress-s>", "<Control-z>", "<Control-v>", "<Alt-Left>", "<Home>", "<F1>", "<KeyPress-8>"):
             self.key(seq)
         self.assertEqual(self.m.spec["clips"], spec)
         self.key("<Escape>")
@@ -212,6 +260,29 @@ class Keys(tw.WindowBase):
         self.go(33)
         self.key("<KeyPress-O>")
         self.assertEqual([round(x) for x in self.m.span("overlay", self.m.selected[1])], [28, 33], o)
+
+    def test_digits_set_the_speed(self):
+        def speeds():
+            return [c["speed"] for c in self.m.rows("clips")]
+        self.m.select("clips", "v2")
+        for n in range(1, 9):
+            self.key(f"<KeyPress-{n}>")
+            self.assertEqual(speeds(), [1, n, 1])
+        self.key("<KeyPress-9>")                                               # there is no 9x
+        self.assertEqual(speeds(), [1, 8, 1])
+        self.assertEqual(self.ws.page.speed.get(), "8x")
+        self.key("<KeyPress-1>")
+        self.assertEqual(speeds(), [1, 1, 1])
+        self.m.select("clips", "v1")
+        self.m.toggle_clip("v3")
+        self.key("<KeyPress-4>")
+        self.assertEqual(speeds(), [4, 1, 4])
+        self.key("<Control-z>")                                                # both clips are one step
+        self.assertEqual(speeds(), [1, 1, 1])
+        self.m.select(None)
+        self.key("<KeyPress-8>")
+        self.assertEqual(speeds(), [1, 1, 1])
+        self.assertIn("Select a clip", self.said())
 
 
 class Sizes(tw.WindowBase):

@@ -22,7 +22,7 @@ def sound_of(model, ids: list[str]) -> str:
 
 
 class ClipPage(BlockPage):
-    SPEEDS = ["1x", "2x", "3x", "4x", "6x"]
+    SPEEDS = ["2x", "3x", "4x", "6x", "8x"]          # 1x: key 1, or typed in the field
 
     @property
     def clip(self):

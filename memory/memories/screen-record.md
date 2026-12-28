@@ -1,11 +1,11 @@
 ---
 name: screen-record
-description: Screen Record (gui/core/screen_record.py) — A/V sync fix, crash-safe MKV->MP4, quiet webcam-mic diagnosis, Mic boost + experimental Normalize (failed live, default off); what is verified vs not
+description: Screen Record (gui/core/screen_record.py) — A/V sync fix, crash-safe MKV->MP4, quiet webcam-mic diagnosis, Mic boost + experimental Normalize (failed live, default off); frozen picture after a UAC prompt -> parts that go on by themselves; what is verified vs not
 metadata:
   type: project
   tier: T1
   created: 2026-11-04 07:25
-  updated: 2026-12-03 10:41
+  updated: 2026-12-29 04:34
 ---
 
 # Screen Record: sync fix + crash safety
@@ -23,6 +23,14 @@ Why: a plain MP4 writes its index (`moov`) only at the end, so a power loss / BS
 - Stop waits up to 30 s (was 5) for ffmpeg to finish.
 Not covered: the last few seconds before a power cut; GUI killed while ffmpeg keeps running (orphan ffmpeg, never checked); disk full / mic unplugged (ffmpeg exits, MKV recoverable).
 
+## Frozen picture, sound goes on (built and confirmed by the user, 2026-12-29)
+Two recordings lost the picture for good (2026-12-13 at 11:54 of 18:10; 2026-12-28 at 6:14 of 59:28). Log: `[gdigrab] Failed to capture image (error 5)`.
+- Cause: gdigrab may not read the screen while Windows shows another desktop (UAC prompt, sign-in screen, Ctrl+Alt+Del), and it ends at the first failure while ffmpeg keeps recording the mic. Reproduced: gdigrab on an inactive desktop gives the same error 5. What the prompt was is inferred: 13 Dec probably Zotero's updater, 28 Dec unknown. Not display-off.
+- Fix in `ScreenRecorder`: a watcher thread reads the ffmpeg log, ends the part, waits for `can_capture_screen()` (OpenInputDesktop), records on into `<name>.partN.rec.mkv`; `stop()` joins without re-encoding (`finalize_parts`; raw parts are deleted only when the joined length is right; another screen size = separate files `_partN.mp4`). `recover_unfinished` groups parts. ffmpeg ending by itself is retried too, FAILED after 5 quick exits. Sound during the interruption is lost as well, on purpose (keeps sync).
+- UI (recorder and panel): amber "NOT RECORDING - resuming", system beep, then "REC ... (resumed N×)"; `state` / `interruptions` are polled by `_tick`.
+- Trap: `tell()` of the log handle is wrong once ffmpeg writes through the same handle; use the file size.
+- Tested: `tests/test_screen_record.py` (11: real ffmpeg, made-up picture, message injected; sync behind the join), 6 s of real screen + mic, waiting on a hidden desktop. **User test in the rebuilt exe: works** - `recording_2026-12-29_043050.mp4` had 3 real interruptions (error 5), 4 parts joined into 52.7 s, no decode errors, picture without gaps; 2-3 s lost each time. `gfxcapture` / `ddagrab` are in our ffmpeg, never tried against UAC.
+
 ## Quiet / "missing" audio diagnosis + mic boost (2026-12-03)
 User reported parts of a 33-min recording with no sound. Measured (silencedetect, per-second RMS, ffmpeg log) on `recording_2026-12-03_081634.mp4`: **not a code bug** — no dshow warnings, A/V duration matched, almost no digital silence. Cause: mic `Microphone (Web Camera)` is very quiet (mean -41.6 dB, speech ~-30..-35 dB RMS, noise floor ~-60 dB) and its driver gates between words (~1 s gaps). Words cut by the driver gate cannot be recovered.
 - `build_audio_filter(gain_db, normalize)` in `core/screen_record.py`; `start(..., gain_db=0, normalize=False)`. `GAIN_CHOICES_DB = [0,6,12,18,24]`. UI in both `gui/recorder.py` and `gui/panels/screen_record.py`: Mic boost menu (default Off) + "Normalize (experimental)" checkbox (default **off**), prefs `recorder_gain` / `recorder_normalize`, locked while recording. Boost alone = `volume` + `alimiter` (noise rises by exactly the boost).
@@ -35,9 +43,11 @@ User reported parts of a 33-min recording with no sound. Measured (silencedetect
 - **Unverified:** live recording with Normalize off + boost (not re-tested by the user); built recorder exe does not contain any of this.
 
 ## Open
-See [[todo-list]]: real-microphone test, kill-test (`taskkill /f /im ffmpeg.exe` then reopen the panel), orphan-ffmpeg check.
+See `todo-list.md`: real-microphone test, kill-test (`taskkill /f /im ffmpeg.exe` then reopen the panel), orphan-ffmpeg check.
 
 ## Change log
+- 2026-12-29 04:34: Going on after an interruption confirmed by the user on a real recording.
+- 2026-12-29 04:29: Frozen picture diagnosed (gdigrab error 5); recording goes on in parts, joined at Stop, with a warning.
 - 2026-12-03 10:41: Normalize failed live (floor -46 dB opened the fixed gate, noise +30 dB) -> default off, "experimental", pref key renamed; Mic Boost advice backfired; clean-up moved to [[denoise-voice-presets]].
 - 2026-12-03 09:19: Added quiet-mic diagnosis, mic boost/Normalize chain (dynaudnorm rejected), re-render of the user's file.
 - 2026-11-04 07:25: Created. Sync fix (user-confirmed) and MKV->MP4 crash safety + recovery (untested by user).

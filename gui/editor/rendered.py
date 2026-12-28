@@ -55,6 +55,11 @@ def note(video: str, spec: dict, output: str) -> None:
         pass
 
 
+def ours(video: str, output: str) -> bool:
+    """A render of this edit wrote a file of this name before."""
+    return _name(video, output) in _notes(video)
+
+
 def state(video: str, spec: dict, quality: str = "full") -> str:
     """"none" (no file) | "current" (shows this edit) | "older" (than the last edit) | "unknown" """
     return states(video, spec, [default_output(video, quality)])[0]

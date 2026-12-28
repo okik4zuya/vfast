@@ -61,7 +61,7 @@ makensis gui\installer.nsi
      real network request and got a real yt-dlp response (a JS-runtime warning from yt-dlp itself,
      unrelated to packaging — same warning would occur in dev mode).
 
-## App icon now wired in (was flagged as pending in [[app-icon]]/[[status]])
+## App icon now wired in (was flagged as pending in [[app-icon]]/`status.md`)
 
 - `gui/app.py`: added `_resource_path()` (resolves against `sys._MEIPASS` when frozen, repo root
   in dev) and calls `self.iconbitmap(_resource_path("assets/icon/app-icon.ico"))` in `App.__init__`

@@ -224,7 +224,7 @@ class EachClip(tw.WindowBase):
         self.assertIn("Drafts done", self.text())
         self.press("Render again")
         self.pick("One video")
-        self.assertIn("a_edit.mp4", self.text())
+        self.assertEqual(self.ws.page.fields[0].entry.get(), "a_edit")
 
     def test_stopped_and_failed_say_what_is_there(self):
         files = list(each_outputs(self.video, self.m.seq).values())

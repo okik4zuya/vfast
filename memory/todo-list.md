@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-24 20:05
+  updated: 2026-12-29 04:34
 ---
 
 # vfast — To-Do
@@ -89,7 +89,7 @@ metadata:
 - [x] Add `build.bat` at the repo root for the GUI (exe + installer; args `exe`, `nopip`) — see [[packaging]]
 - [x] Standalone Screen Recorder launcher (gui/recorder.py, onedir exe, red-dot icon, Desktop shortcut, build-recorder.bat) — see [[recorder-launcher]]
 - [ ] Recorder launcher: real recording test with a microphone (Start → Stop → MP4, kill-test recovery, close-while-recording prompt) and compare launch time with vfast.exe — see [[recorder-launcher]]
-- [ ] Rebuild the recorder exe (`build-recorder.bat noshortcut`, close the app first) so the console + About + mic colours + Mic boost/Normalize ship in the Desktop shortcut's exe - see [[recorder-launcher]]
+- [x] Rebuild the recorder exe (`build-recorder.bat noshortcut`, close the app first) so the console + About + mic colours + Mic boost/Normalize ship in the Desktop shortcut's exe - see [[recorder-launcher]]
 - [x] Diagnose "silent parts" in recording_2026-12-03_081634.mp4 (quiet webcam mic + driver gate, not code); add Mic boost + Normalize (recorder + panel); re-render the file as `_boost.mp4` - see [[screen-record]]
 - [x] Recorder: 3-clip live test done by the user - Normalize lifted noise ~30 dB on a -46 dB floor -> made default off + "experimental" - see [[screen-record]]
 - [ ] Optional: add a unit test for `build_audio_filter` (chains for off / gain only / normalize / both)
@@ -186,3 +186,10 @@ metadata:
 - [x] Commit the embedded-mpv mouse fix (mpv_embed.py, mpv_ipc.py, tests/test_mpv_input.py) after the user tries it
 - [ ] gui/: user to try click-to-pause + OSC buttons in the real app (restart vfast first) on Cut/Trim/Overlay/Effects/Voiceover - see [[cut-panel-mpv-embed]]
 - [ ] Add Audio: `-shortest` truncates the video when the new audio is shorter - raise with the user (separate small fix) - see [[voiceover-panel]]
+- [ ] vfast Editor: click-test the preview behind a sped-up clip (zip already rebuilt) - see [[vfast-editor-clips]]
+- [ ] vfast Editor: click-test D key, 8x, render name (zip already rebuilt) - see [[vfast-editor-clips]]
+- [x] vfast Editor: build exe and zip again with speed keys 1-8 - see [[vfast-editor-clips]]
+- [ ] vfast Editor: click-test speed keys 1-8 (zip already rebuilt) - see [[vfast-editor-clips]]
+- [x] Recorder: go on by itself after the screen was lost (UAC, lock), join at Stop, warn; exe rebuilt - see [[screen-record]]
+- [x] Recorder: user test with a real UAC prompt and Win+L during a recording - see [[screen-record]]
+- [ ] Rebuild vfast.exe / installer so the Screen Record panel has the fix too - see [[screen-record]]

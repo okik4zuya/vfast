@@ -5,7 +5,9 @@
 -- start / end are player seconds, "final start" is where the clip begins in the finished video, "length" how long that is.
 -- "mute" is only there (true) for a clip without its own sound.
 -- While a clip with a speed plays, the player runs at that speed (without sound unless audio is "keep"); the user's own
--- speed and mute come back after it. The message number is published as user-data/vfast/rev once it is applied.
+-- speed and mute come back after it. Sound is prepared ahead at the fast speed, and runs seconds ahead when the picture cannot
+-- keep up (8x under a blur: 10 s). mpv would then rush the picture after it, so where the speed goes down the player seeks:
+-- both start again together, at the cost of 0.2-0.7 s. The message number is published as user-data/vfast/rev once it is applied.
 
 local utils = require 'mp.utils'
 
@@ -13,6 +15,8 @@ local EPS = 0.001
 local st = { segs = {}, length = 0, audio = "mute" }
 local applied, user_speed, user_mute = nil, nil, nil   -- the speed we set and what to restore; nil = we changed nothing
 local shown = nil
+local fresh = true      -- after a seek or a new row: sound and picture are together already
+local landed = nil      -- the clip start we went back to; the frame there may lie a few ms before it
 local overlay = mp.create_osd_overlay("ass-events")
 
 -- ASS override tags are written with "@" (a literal backslash is easily mangled by tooling)
@@ -86,14 +90,16 @@ local function draw(t, seg)
   end
 end
 
-local function on_pos(_, t)
-  local seg = t and clip_at(t) or nil
+local function on_pos(_, t, edited)
+  if landed and t and math.abs(t - landed) > 0.02 then landed = nil end
+  local seg = t and clip_at(landed or t) or nil
   draw(t, seg)
   if t == nil then return end
   if not seg then
     restore()
     return
   end
+  local slower = applied ~= nil and seg[3] < applied
   if seg[3] == 1 then
     own_speed()
   elseif applied ~= seg[3] then
@@ -107,10 +113,16 @@ local function on_pos(_, t)
     user_mute = false
     mp.set_property_bool("mute", true)
   end
+  local seeking = mp.get_property_bool("seeking", false)
+  if slower and not fresh and not seeking and mp.get_property_native("current-tracks/audio") then
+    if not edited then landed = seg[1] end            -- edited: the speed of the clip that is playing was changed
+    mp.commandv("seek", string.format("%.6f", edited and t or seg[1]), "absolute+exact")
+  end
+  if not seeking then fresh = false end
 end
 
-local function again()
-  on_pos(nil, mp.get_property_number("time-pos"))
+local function again(edited)
+  on_pos(nil, mp.get_property_number("time-pos"), edited == true)
 end
 
 mp.observe_property("time-pos", "number", on_pos)
@@ -124,8 +136,11 @@ mp.register_script_message("vfast-state", function(json)
   st.segs, st.length = t.segs or {}, tonumber(t.length) or 0
   if t.audio ~= st.audio then restore() end
   st.audio = (t.audio == "keep") and "keep" or "mute"
-  again()
+  again(true)
   pcall(mp.set_property_native, "user-data/vfast/rev", tonumber(t.rev) or 0)
 end)
 
+for _, event in ipairs({ "seek", "start-file" }) do
+  mp.register_event(event, function() fresh, landed = true, event == "seek" and landed or nil end)
+end
 mp.register_event("shutdown", restore)

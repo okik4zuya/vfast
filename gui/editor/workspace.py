@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox
 from core import clipedit as ce
 from core import clipspec as cs
 from core.clip_render import probe_media
-from core.edit_render import RenderError
+from core.edit_render import RenderError, name_problem, named_output
 from core.live_overlay import LiveOverlay
 from core.overlay_assets import effect_size, image_size
 from core.play import play
@@ -76,6 +76,7 @@ class Workspace(Layout):
         self._stepped = 0.0                   # when the last frame step was made
         self.playing = False                  # what the player says
         self.each = self.only = False         # Render page: a file per clip; only of the selected ones
+        self.render_name = ""                 # what was typed there; "" = the usual name
         super().__init__(parent, model, RenderJob(post, self._render_changed))
         self.live = LiveOverlay()
         self.embed = self.stage.embed
@@ -350,6 +351,10 @@ class Workspace(Layout):
         if not self.model.selected_clips:
             self.toast("Select a clip first.")
         return bool(self.model.selected_clips)
+
+    def speed_clips(self, speed: float):
+        if self._have_clips():
+            self.model.set_speed(self.model.selected_clips, speed)
 
     def nudge(self, step: int):
         if self._have_clips() and not self.model.nudge(step):
@@ -698,13 +703,29 @@ class Workspace(Layout):
             self.show_selected()
 
     # ---- render -----------------------------------------------------------------------------------------------------------
+    def render_output(self, quality: str = "full") -> str:
+        return named_output(self.model.video, self.render_name, quality)
+
+    def render_name_problem(self) -> str:
+        """Why the typed name cannot be used. A file of this edit is never written over."""
+        def key(path):
+            return os.path.normcase(os.path.abspath(path))
+        used = {key(p) for p in (self.model.video, *(x.path for x in self.model.media.values()))}
+        return name_problem(self.render_name) or (
+            "This is the name of a video that is used in the edit. Choose another one."
+            if {key(self.render_output(q)) for q in ("full", "draft")} & used else "")
+
     def start_render(self, quality: str = "full", clips: list[str] | None = None):
         if self.rec.busy:
             self.toast("Stop the recording first.")
             return
         self.page.commit()
+        problem = self.render_name_problem() if clips is None else ""
+        if problem:
+            self.toast(problem)
+            return
         self.model.save_now()
-        self.job.start(self.model.video, self.model.spec, quality, clips)
+        self.job.start(self.model.video, self.model.spec, quality, clips, self.render_output(quality) if self.render_name else "")
 
     def _render_changed(self):
         self.page.sync() if self.showing_render else None

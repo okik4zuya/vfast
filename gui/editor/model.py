@@ -461,8 +461,9 @@ class EditModel:
         """edge "in" | "out" to file time."""
         return self._take(ce.trim(self.spec, self.seq, clip_id, edge, file_t))
 
-    def set_speed(self, clip_id: str, speed: float) -> None:
-        self._take(ce.set_speed(self.spec, self.seq, clip_id, speed), f"speed:{clip_id}")
+    def set_speed(self, ids: str | list[str], speed: float) -> bool:
+        """Of one clip or several, as one undo step."""
+        return self._take(ce.set_speed(self.spec, self.seq, ids, speed), f"speed:{ids}")
 
     def set_mute(self, ids: list[str], mute: bool) -> bool:
         """The own sound of these clips off or on."""

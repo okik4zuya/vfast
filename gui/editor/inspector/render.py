@@ -6,7 +6,7 @@ import customtkinter as ctk
 
 from core import clipspec as cs
 from core.clip_render import each_folder, each_outputs
-from core.edit_render import default_output, log_file
+from core.edit_render import log_file
 from editor import rendered, theme, trouble
 from editor.inspector.base import WRAP, Page, WarningBox
 
@@ -26,7 +26,7 @@ class RenderPage(Page):
     TITLE = "Render"
 
     def build(self):
-        self.body, self._shown, self._bars = None, None, {}
+        self.body, self._shown, self._bars, self._about = None, None, {}, None
 
     @property
     def clips(self) -> list[str] | None:
@@ -54,7 +54,7 @@ class RenderPage(Page):
             self._progress()
             return
         clips = self.clips if job.state in ("idle", "stopped") else job.clips
-        files = () if job.running else tuple(rendered.state(m.video, m.spec, q) for q in ("full", "draft")) if clips is None else \
+        files = () if job.running else self._states() if clips is None else \
             tuple(tuple(rendered.states(m.video, m.spec, self._outputs(clips, q))) for q in ("full", "draft"))
         if clips is not None and job.state in ("idle", "stopped"):
             left_out += tuple(cs.cues_cut(m.spec, m.seq, m.home, clips))
@@ -62,6 +62,8 @@ class RenderPage(Page):
         if state == self._shown:
             return
         self._shown = state
+        self.fields.clear()
+        self._about = None
         if self.body is not None:
             self.body.destroy()
         self.body = ctk.CTkFrame(self, fg_color="transparent")
@@ -72,8 +74,8 @@ class RenderPage(Page):
         r = self.row(name, self.body)
         theme.label(r, text, wrap=WRAP - 50).pack(side="right")
 
-    def _note(self, text: str, muted: bool = True):
-        theme.label(self.body, text, muted=muted, wrap=WRAP).pack(fill="x", pady=4)
+    def _note(self, text: str, muted: bool = True, parent=None):
+        theme.label(parent or self.body, text, muted=muted, wrap=WRAP).pack(fill="x", pady=4)
 
     def _buttons(self, *rows):
         r = ctk.CTkFrame(self.body, fg_color="transparent")
@@ -81,9 +83,59 @@ class RenderPage(Page):
         for text, command, kind in rows:
             theme.button(r, text, command, kind).pack(side="left", padx=(0, 6))
 
+    def _states(self) -> tuple[str, str]:
+        """Of the full file and the draft; "foreign" = a file of that name which no render of this edit made."""
+        m, ws, found = self.model, self.ws, []
+        if ws.render_name_problem():
+            return "none", "none"
+        for q in ("full", "draft"):
+            out = ws.render_output(q)
+            state = rendered.states(m.video, m.spec, [out])[0]
+            found.append("foreign" if state != "none" and ws.render_name and not rendered.ours(m.video, out) else state)
+        return found[0], found[1]
+
+    def _plain_name(self) -> str:
+        return os.path.splitext(os.path.basename(self.ws.render_output()))[0]
+
+    def _name_text(self) -> str:
+        return self.ws.render_name.removesuffix(".mp4") or self._plain_name()
+
+    def _rename(self, text: str) -> str:
+        """At every key. The page is not built anew: the field and the buttons stay."""
+        ws = self.ws
+        ws.render_name = ""
+        ws.render_name = "" if text.strip().lower().removesuffix(".mp4") == self._plain_name().lower() else text.strip()
+        self._shown = (*self._shown[:6], self._states(), *self._shown[7:])
+        self._tell_files()
+        return ""
+
+    def _tell_files(self):
+        """What the name means for files that exist."""
+        if self._about is None:
+            return
+        above, below = self._about
+        for w in (*above.winfo_children(), *below.winfo_children()):
+            w.destroy()
+        for w in (above, below):
+            w.configure(height=1)                             # an empty frame keeps the height it had
+        problem = self.ws.render_name_problem()
+        if problem:
+            WarningBox(above, problem).pack(fill="x", pady=6)
+            return
+        full, draft = self._shown[6]
+        if full == "foreign":
+            WarningBox(above, "Another file has this name already. Start replaces it.").pack(fill="x", pady=6)
+        elif full == "older":
+            WarningBox(above, "This file is older than the last edit. Start makes it new; the old one will be replaced.").pack(fill="x", pady=6)
+        elif full != "none":
+            self._note(("The file shows this edit already. " if full == "current" else "The file exists already. ") + "It will be replaced.",
+                       parent=above)
+        self._note({"none": "A draft is small and quick, to check the edit. It has its own file.", "unknown": "There is a draft already.",
+                    "older": "The draft is older than the last edit.", "current": "The draft shows this edit.",
+                    "foreign": f"Draft 480p replaces another file: {os.path.basename(self.ws.render_output('draft'))}"}[draft], parent=below)
+
     def _idle(self, left_out):
         m = self.model
-        out = default_output(m.video)
         self.title.configure(text="Render")
         if self.ws.job.state == "stopped":
             self._note(f"Stopped. {self._finished()}", muted=False)
@@ -97,17 +149,18 @@ class RenderPage(Page):
             return
         was, now = theme.clock(m.source.duration), theme.clock(m.total)
         self._pair("Length", now if was == now else f"{was}  →  {now}")
-        self._pair("File", os.path.basename(out))
+        theme.label(self.row("File name", self.body), ".mp4", muted=True).pack(side="right")
+        name = self.field(self.body, self._name_text, self._rename, WRAP, live=True)
+        name.pack(fill="x", pady=(0, 4))
+        name.entry.pack_configure(fill="x")
         if not self._can_start(left_out):
             return
-        full, draft = self._shown[6]
-        if full == "older":
-            WarningBox(self.body, "This file is older than the last edit. Start makes it new; the old one will be replaced.").pack(fill="x", pady=6)
-        elif full != "none":
-            self._note(("The file shows this edit already. " if full == "current" else "The file exists already. ") + "It will be replaced.")
+        above, below = (ctk.CTkFrame(self.body, fg_color="transparent", height=1) for _ in range(2))
+        above.pack(fill="x")
         self._buttons(("Start", self.ws.start_render, "main"), ("Draft 480p", lambda: self.ws.start_render("draft"), "soft"))
-        self._note({"none": "A draft is small and quick, to check the edit. It has its own file.", "unknown": "There is a draft already.",
-                    "older": "The draft is older than the last edit.", "current": "The draft shows this edit."}[draft])
+        below.pack(fill="x")
+        self._about = above, below
+        self._tell_files()
 
     def _can_start(self, left_out) -> bool:
         m = self.model

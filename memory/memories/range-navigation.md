@@ -25,7 +25,7 @@ Tests: `tests/test_range_nav.py` (12, fake player + manual timer, incl. stale-po
 User report: 3 bulk segments -> only clip_2 and clip_3. Code cause: rows with an empty Start/End were skipped silently, and files are numbered by row. (Whether row 1 was empty or ffmpeg failed was never confirmed — no log.) Now `core/trim.py`: `row_problem` / `incomplete_rows` / `BulkResult`; every skip is logged with its reason, `clip_<row>` naming kept, summary line per run; Run Bulk Trim refuses half-filled/invalid rows (fully empty rows are skipped but logged). Decisions defaulted by me (user did not answer): keep row-number naming, refuse whole run on half-filled rows.
 
 ## Not verified
-Real mpv + real video: seek ordering over IPC, ▶ stopping exactly on End, join sequence, scrub smoothness, row (~325 px) fitting a narrow pane. See [[todo-list]]. Related: [[cut-panel-mpv-embed]], [[trim-panel-redesign]].
+Real mpv + real video: seek ordering over IPC, ▶ stopping exactly on End, join sequence, scrub smoothness, row (~325 px) fitting a narrow pane. See `todo-list.md`. Related: [[cut-panel-mpv-embed]], [[trim-panel-redesign]].
 
 ## Change log
 - 2026-11-04 07:25: Created. Implemented; ▶ moved from right of ✕ to the left of Start on the user's request.

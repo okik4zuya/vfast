@@ -111,10 +111,13 @@ def trim(spec: dict, seq: Sequence, clip_id: str, edge: str, t: float) -> Change
     return Change(new, [clip_id])
 
 
-def set_speed(spec: dict, seq: Sequence, clip_id: str, speed: float) -> Change:
-    new = _start(spec, seq)
-    _row(new, clip_id)["speed"] = round(min(max(float(speed), cs.SPEED_MIN), cs.SPEED_MAX), 6)
-    return Change(new, [clip_id])
+def set_speed(spec: dict, seq: Sequence, ids: str | list[str], speed: float) -> Change:
+    """One clip or several."""
+    speed = round(min(max(float(speed), cs.SPEED_MIN), cs.SPEED_MAX), 6)
+    new, ids = _start(spec, seq), [i for i in ([ids] if isinstance(ids, str) else ids) if i in seq and seq[i].clip.speed != speed]
+    for i in ids:
+        _row(new, i)["speed"] = speed
+    return Change(new, ids) if ids else Change(spec, changed=False)
 
 
 def set_mute(spec: dict, seq: Sequence, ids, mute: bool) -> Change:

@@ -15,13 +15,15 @@ import webbrowser
 from tkinter import filedialog, ttk
 
 from core import settings
-from core.screen_record import GAIN_CHOICES_DB, ScreenRecorder, list_microphones, recover_unfinished
+from core.screen_record import (FAILED, GAIN_CHOICES_DB, INTERRUPTED, ScreenRecorder, list_microphones,
+                                recover_unfinished)
 
 BG = "#1e1e1e"
 FG = "#e6e6e6"
 MUTED = "#9a9a9a"
 ACCENT = "#1f6aa5"
 REC_RED = "#e51c23"
+WARN = "#ffb300"
 
 
 def _resource_path(rel: str) -> str:
@@ -350,8 +352,18 @@ class RecorderApp(tk.Tk):
         e = int(time.monotonic() - self._start_time)
         mm, ss = divmod(e, 60)
         hh, mm = divmod(mm, 60)
-        self.status.configure(text=f"● REC  {hh:02d}:{mm:02d}:{ss:02d}", fg=REC_RED)
-        self.title(f"● REC {hh:02d}:{mm:02d}:{ss:02d} — vfast Screen Recorder")
+        clock = f"{hh:02d}:{mm:02d}:{ss:02d}"
+        state = self.recorder.state if self.recorder.running else None
+        if state == INTERRUPTED:
+            self.status.configure(text="⚠ NOT RECORDING - resuming…", fg=WARN)
+            self.title("⚠ NOT RECORDING — vfast Screen Recorder")
+        elif state == FAILED:
+            self.status.configure(text="⚠ RECORDING ENDED - press Stop", fg=WARN)
+            self.title("⚠ RECORDING ENDED — vfast Screen Recorder")
+        else:
+            n = self.recorder.interruptions if state else 0
+            self.status.configure(text=f"● REC  {clock}" + (f"  (resumed {n}×)" if n else ""), fg=REC_RED)
+            self.title(f"● REC {clock} — vfast Screen Recorder")
         self._tick_job = self.after(500, self._tick)
 
     def _on_close(self):

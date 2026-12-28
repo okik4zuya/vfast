@@ -69,7 +69,7 @@ speech. See [[screen-record]] for the mic diagnosis. Code: `gui/core/voice_clean
 
 ## Open
 Preview 10 s A/B (wireframe 3), batch mode (4), "clean voice after Stop" in the recorder (5) -
-ASCII wireframes were agreed; 1+2 built. See [[todo-list]].
+ASCII wireframes were agreed; 1+2 built. See `todo-list.md`.
 
 ## Change log
 - 2026-12-03 10:41: Created. Presets natural/clean, analysis card, gate depth, ear-tested findings.

@@ -199,6 +199,7 @@ class EditorWindow(ctk.CTk):
         self.bind("<Button-1>", self._leave_field, add="+")
         plain = {"<space>": "play_pause", "<Home>": "go_start", "<End>": "go_end", "<Delete>": "delete_selected", "<Escape>": "escape",
                  "<KeyPress-s>": "split", "<KeyPress-S>": "split",
+                 "<KeyPress-d>": "delete_selected", "<KeyPress-D>": "delete_selected",
                  "<KeyPress-h>": "toggle_panels", "<KeyPress-H>": "toggle_panels"}
         for seq, name in plain.items():
             self.bind(seq, lambda e, n=name: self._key(e, lambda ws: getattr(ws, n)()))
@@ -210,6 +211,8 @@ class EditorWindow(ctk.CTk):
             self.bind(f"<KeyPress-{key}>", lambda e, s=is_start: self._key(e, lambda ws: ws.mark(s)))
         for key in ("r", "R"):
             self.bind(f"<KeyPress-{key}>", lambda e: self._key(e, lambda ws: ws.record_key()))
+        for n in range(1, 9):                                       # up to SPEED_MAX; "<1>" would be a mouse button
+            self.bind(f"<KeyPress-{n}>", lambda e, n=n: self._key(e, lambda ws: ws.speed_clips(n)))
         for key, step in (("Left", -1), ("Right", 1)):
             self.bind(f"<Alt-{key}>", lambda e, s=step: self._clip_key(lambda ws: ws.nudge(s)))
         for key, step in (("Up", -1), ("Down", 1)):

@@ -5,12 +5,12 @@ metadata:
   type: project
   tier: T1
   created: 2026-12-23 14:47
-  updated: 2026-12-24 19:55
+  updated: 2026-12-28 16:15
 ---
 
 # vfast Editor on clips - plan
 
-Status: **phases 4 (trial), 5 (engine, a448b8c), 6 (window, 6a36ddc), 7 (arranging, 8b397ad), 8 (finish, 7ff9bf3) and 9 (packaging, uncommitted) done.** Read "Phase 8 as built" and "Phase 9 as built". Replaces the Remove / Speed-up tracks and the source-time axis of [[vfast-editor]]. That file stays valid for
+Status: **phases 4 (trial), 5 (engine, a448b8c), 6 (window, 6a36ddc), 7 (arranging, 8b397ad), 8 (finish, 7ff9bf3) and 9 (packaging, 78e2b42) done.** Read "Phase 8 as built" and "Phase 9 as built". Replaces the Remove / Speed-up tracks and the source-time axis of [[vfast-editor]]. That file stays valid for
 the window, style, settings, voice, files on disk, packaging and "Rules of the run". Where the two differ, this one wins.
 
 ## Why
@@ -262,7 +262,7 @@ mpv's bar time (above).
 - On the last frame, paste and insert go BEHIND the video instead of splitting off one frame.
 - Shift+click switches one clip on or off, it is not a range. Order buttons are hidden when no other overlay is on at the same time; a step passes the next one that is.
 - Waves are written only once there is an edit: a video that was only opened leaves nothing on the disk. Sped-up clips that are muted show no wave.
-- Not built (not in the plan): Ctrl+X, one speed for several clips.
+- Not built (not in the plan): Ctrl+X. (One speed for several clips: keys 1-8, 2026-12-28.)
 
 **Measured**
 - `test_editor_arrange_e2e` (real window, mpv, ffmpeg): 2 highlights copied to start + intro (480x360, 25 fps, no sound) + a rotated file + a pasted clip + the recording; closed, reopened, rendered: 57 s,
@@ -339,6 +339,23 @@ Tested from the extracted zip, in a folder named `Bu Zoë's editor & co (1)`, on
 - old tests: 774 from source in three parallel groups on the hidden desktop, 771 OK. `test_stop_leaves_nothing_half_done` and `test_built_after_generate_and_rebuilt_when_a_cue_moves` ran out of time under the load, alone 3 of 3 OK. Not run: `test_editor_zen_e2e` `test_what_is_seen` (takes pictures of the screen, cannot work on a hidden desktop).
 Not tested: the right-click entry in Explorer itself (Claude does not write to the registry), another PC, SmartScreen, a real microphone, a real ElevenLabs call from the exe, Windows 11.
 Trap: `cmd /c build-editor.bat` from Claude's shell is "not recognized" (current folder is not searched): give the full path.
+
+## Jump behind a sped-up clip (2026-12-28, fixed)
+Reported: after a sped-up clip the preview jumps 3-5 s. Cause: mpv prepares sound ahead at the fast speed and the picture follows the sound. When the picture cannot keep up at 8x, the sound runs away
+from it: 10-15 s under the user's blur, 0.7-0.8 s without overlays. Back at 1x the sound went on from there and the picture was rushed after it. Muted sound does this too (mute does not stop the track).
+Fix in `vfast_clips.lua`: where the speed goes down during playback, seek to the start of the next clip (to the shown picture when the speed of the playing clip is edited). Costs a halt of 0.2-0.7 s.
+Not taken: `aid=no` in silent fast clips (no halt), it gets in the way of `cue_player.py`, which switches the same track. Tests: `test_clips_script.py`.
+Left: with "keep" the sound of a fast clip can still run ahead of a slow picture until the clip ends.
+
+## Small wishes (2026-12-28)
+- D deletes like Delete. Speed buttons 2x 3x 4x 6x 8x (8x is the user's usual one); back to 1x: key 1, or type 1 in the field.
+- Keys 1-8 (numpad too) give the selected clip, or all selected clips as one undo step, that speed (`Workspace.speed_clips`). Not while typing or dragging; nothing selected = a hint. 9 and 0 do nothing (SPEED_MAX 8).
+- Render page: the file name can be typed ("One video" only; the draft gets `<name>_draft`). Empty = the usual name. Kept while the video is open, not in the spec. Videos used in the edit are refused,
+  a file no render of this edit made gives a warning (`rendered.ours`). Trap: a page method called `_name` breaks tkinter.
+- Tests of the day: every editor test file passed on the hidden desktop. Not run again after these wishes: `test_editor_voice`, `test_editor_voice_e2e`, `test_editor_zen_e2e` (its `test_what_is_seen` needs the visible desktop).
+  With the user's programs open only 0.7-1.5 GB is free: at most two groups at a time, else "paging file is too small". `test_record_with_the_key_and_look_elsewhere` fails under load, alone it passes.
+- After the speed keys: 216 tests passed (finish / window / arrange / files / zen windows, clipedit, model, clip_render, voice); no e2e file was run. The new exe was only started for 10 s on the hidden desktop, the keys were not tried in it.
+- Build again only with the editor closed (PyInstaller replaces `dist/vfast-editor/`). `register.bat` is needed again only when the folder is another one.
 
 ## Handoff to phase 9 (packaging, done)
 Phase 8 is committed (7ff9bf3). Zen mode and the timeline fix are committed too (69f3bc6). Rules: "Rules of the run"; plan: "Packaging", both in [[vfast-editor]].
@@ -444,6 +461,12 @@ correct the plan where it was wrong, then a "Handoff to phase 5". The user start
   not touched (`cut.py` and the Lua script stay for them).
 
 ## Change log
+- 2026-12-28 16:15: What was and was not tested after the speed keys.
+- 2026-12-28 16:13: exe and zip built again with the speed keys.
+- 2026-12-28 15:51: Keys 1-8 for the speed; 216 tests passed, exe and zip not built again yet (the editor was open).
+- 2026-12-28 12:56: Test and build notes; phase 9 is committed.
+- 2026-12-28 12:30: D key, 8x button, name of the rendered file.
+- 2026-12-28 11:01: Jump behind a sped-up clip: cause, fix.
 - 2026-12-24 19:55: The three scripts of the zip became `register.bat` and `unregister.bat` (user); zip built again.
 - 2026-12-24 19:43: Phase 9 done: zip, scripts beside the exe, tests in the packaged program.
 - 2026-12-24 12:05: Handoff to phase 9 checked against the code: commit state, what is read from `_MEIPASS`.

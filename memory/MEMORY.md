@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-24 19:43
+  updated: 2026-12-29 04:29
 ---
 
 # vfast — Memory Index
@@ -21,7 +21,7 @@ metadata:
 - [effects-panel.md](memories/effects-panel.md) — Effects panel: one-render pipeline (presets/packs + Overlay + speed + audio), per-video spec persistence, live mpv preview, CLI, tests
 - [cut-trim-spec.md](memories/cut-trim-spec.md) — per-video spec persistence for Cut/Trim/Overlay (+Effects): shared sidecar session, Spec ▾ save/load, banner
 - [cut-speed-ranges.md](memories/cut-speed-ranges.md) — speed-up ranges in Cut: phases 1-2 done, Auto-mark + split-at planned, decisions
-- [screen-record.md](memories/screen-record.md) — Screen Record: A/V sync fix, crash-safe MKV→MP4, quiet-mic diagnosis, Mic boost/Normalize
+- [screen-record.md](memories/screen-record.md) — Screen Record: A/V sync fix, crash-safe MKV→MP4, frozen picture (UAC) → goes on in parts, quiet-mic diagnosis, Mic boost/Normalize
 - [range-navigation.md](memories/range-navigation.md) — Cut/Trim jump-to-range (field click seeks, ▶ per row, scrub) + bulk_trim silent-skip fix; design decisions
 - [ui-layout-pass.md](memories/ui-layout-pass.md) — collapsible sidebar (Ctrl+B), collapsed-by-default log console, fixed transport + capped mpv preview, settings.json prefs
 - [recorder-launcher.md](memories/recorder-launcher.md) — standalone fast tkinter Screen Recorder (onedir exe, red-dot icon shortcut, console, About), build-recorder.bat
@@ -39,6 +39,7 @@ metadata:
 
 ## Change log
 
+- 2026-12-29 04:29: [[screen-record]] line: frozen picture.
 - 2026-12-24 19:43: [[vfast-editor-clips]] line: phase 9 done.
 - 2026-12-24 17:10: Added [[vfast-editor-outside-changes]].
 - 2026-12-24 13:10: Added [[vfast-editor-script-page]].
@@ -61,5 +62,5 @@ metadata:
 - 2026-12-17 10:57: Added [[voiceover-engines]].
 - 2026-09-12 to 2026-12-17: older index changes folded; detail is in each file's own log.
 
-Per-session detail lives in each memory file's own change log (see files above and [[status]]'s
+Per-session detail lives in each memory file's own change log (see files above and `status.md`'s
 Archive), not here — this index only tracks when it was last reorganized.

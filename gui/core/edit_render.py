@@ -6,6 +6,7 @@ Files are written as `.part` and renamed when complete, so a stopped render neve
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -158,6 +159,31 @@ class Result:
 
 def default_output(video: str, quality: str = "full") -> str:
     return f"{os.path.splitext(video)[0]}_edit{'_draft' if quality == 'draft' else ''}.mp4"
+
+
+def named_output(video: str, name: str = "", quality: str = "full") -> str:
+    """The file beside the video that gets `name` (with or without .mp4); "" = the usual one."""
+    name = _base(name)
+    if not name:
+        return default_output(video, quality)
+    return os.path.join(os.path.dirname(video), f"{name}{'_draft' if quality == 'draft' else ''}.mp4")
+
+
+def _base(name: str) -> str:
+    name = name.strip()
+    return name[:-4].rstrip() if name.lower().endswith(".mp4") else name
+
+
+def name_problem(name: str) -> str:
+    """Why Windows cannot have a file of this name; "" = it can."""
+    name = _base(name)
+    if re.search(r'[<>:"/\\|?*\x00-\x1f]', name):
+        return 'A file name cannot have any of these:  < > : " / \\ | ? *'
+    if name.endswith("."):
+        return "A file name cannot end with a dot."
+    if re.fullmatch(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", name, re.IGNORECASE):
+        return f"Windows keeps the name {name} for itself."
+    return "This name is too long." if len(name) > 200 else ""
 
 
 def log_file(video: str) -> str:

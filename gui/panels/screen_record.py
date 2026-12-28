@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING
 import customtkinter as ctk
 
 from core import settings
-from core.screen_record import GAIN_CHOICES_DB, ScreenRecorder, list_microphones, recover_unfinished
+from core.screen_record import (FAILED, GAIN_CHOICES_DB, INTERRUPTED, ScreenRecorder, list_microphones,
+                                recover_unfinished)
 
 if TYPE_CHECKING:
     from app import App
@@ -78,6 +79,7 @@ class ScreenRecordPanel(ctk.CTkFrame):
         self.output_entry.grid(row=3, column=1, padx=16, pady=(12, 4), sticky="ew")
 
         self.status_label = ctk.CTkLabel(self, text="", font=ctk.CTkFont(size=16, weight="bold"))
+        self._status_color = self.status_label.cget("text_color")
         self.status_label.grid(row=4, column=0, columnspan=2, pady=(16, 8))
 
         btn_frame = ctk.CTkFrame(self, fg_color="transparent")
@@ -156,5 +158,14 @@ class ScreenRecordPanel(ctk.CTkFrame):
         elapsed = int(time.monotonic() - self._start_time)
         mm, ss = divmod(elapsed, 60)
         hh, mm = divmod(mm, 60)
-        self.status_label.configure(text=f"● REC  {hh:02d}:{mm:02d}:{ss:02d}")
+        state = self.recorder.state if self.recorder.running else None
+        if state == INTERRUPTED:
+            text = "⚠ NOT RECORDING - resuming…"
+        elif state == FAILED:
+            text = "⚠ RECORDING ENDED - press Stop"
+        else:
+            n = self.recorder.interruptions if state else 0
+            text = f"● REC  {hh:02d}:{mm:02d}:{ss:02d}" + (f"  (resumed {n}×)" if n else "")
+        self.status_label.configure(
+            text=text, text_color="#ffb300" if state in (INTERRUPTED, FAILED) else self._status_color)
         self._tick_job = self.after(500, self._tick)

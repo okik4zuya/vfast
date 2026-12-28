@@ -5,28 +5,26 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-24 20:05
+  updated: 2026-12-29 04:34
 ---
 
 # vfast — Status
 
 ## Current state
 
-**2026-12-24 20:05. HEAD 69f3bc6, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.**
-- **vfast Editor 0.1.0: phases 1-8 committed (8 = Finish, 7ff9bf3), phase 9 (packaging) built, uncommitted: `dist/vfast-editor-0.1.0.zip`, `build-editor.bat`**: Draft 480p, marks for an old result, keyboard and low-window pass, messages for missing tools / microphone / full disk / lost files / second window, long clips cached in pieces of a minute (52 min: a small change 61 s draft, 134 s full). Zip tested from an extracted copy (then built again with `register.bat` / `unregister.bat`), 774 tests, click-test by the user open - [[vfast-editor-clips]].
-- **Small phase done, tried by the user, committed (cd6e324):** several files at once, each clip as a file, mute, frame steps - [[vfast-editor-merge-split-audio]]. 696 tests.
-- **Zen mode built, committed (69f3bc6); click-test not reported** - [[vfast-editor-zen-mode]]. 717 tests.
-- **Timeline paging bug fixed (zoomed in, playing), tried by the user: works; committed (69f3bc6)** - [[timeline-migration]].
-- **Script writing built, uncommitted, not click-tested:** cue box that grows, Ctrl+↑/↓ from cue to cue, Script page with all cues, `core/cueplan.py`; also fixed: typing in a cue without its clip broke it - [[vfast-editor-script-page]]. 743 tests.
-- **Changes from outside built, uncommitted, not click-tested:** the open editor takes in what Claude writes to `.edit.json`; `core/cuetool.py` and the skill `vfast-voiceover` use it - [[vfast-editor-outside-changes]].
+**2026-12-28 16:15. HEAD 78e2b42, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.** Everything up to phase 9 of vfast Editor is committed.
+- **Uncommitted, built into `dist/vfast-editor/` and the zip, not click-tested by the user:** no jump behind a sped-up clip any more; D deletes; 8x button (1x gone); name of the rendered file can be typed; speed keys 1-8 - [[vfast-editor-clips]]. Commit when the user says it works.
+- Committed, click-test not reported: zen mode [[vfast-editor-zen-mode]], script page [[vfast-editor-script-page]], changes from outside [[vfast-editor-outside-changes]], Trim / Cut on the new timeline [[timeline-migration]].
+- **Uncommitted, 2026-12-29:** Screen Recorder goes on by itself after a UAC prompt / lock froze the picture; recorder exe rebuilt and confirmed by the user on a real recording, vfast.exe not rebuilt - [[screen-record]].
 - No phase left. Put off, plan only: [[vfast-editor-voice-edit]].
-- Found, nothing changed: the embedded mpv reads the user's own `mpv.conf`; where the editor keeps data - "Files on disk" in [[vfast-editor]].
-- Trim / Cut on the new timeline, not click-tested by the user - [[timeline-migration]].
 - Waiting for the user: TTS route [[voiceover-engines]], speed-up phase 3 [[cut-speed-ranges]], listening [[denoise-voice-presets]].
-- Open click-tests and rebuilds - [[todo-list]].
+- Open click-tests and rebuilds: `todo-list.md`.
 
 ## Archive
 
+- 2026-12-29 04:29: frozen picture in screen recordings diagnosed and fixed (parts, joined at Stop), uncommitted - [[screen-record]].
+- 2026-12-28 16:15: session end - speed keys 1-8 (one or several clips), exe and zip built again, uncommitted; click-test list given to the user - [[vfast-editor-clips]].
+- 2026-12-28 12:56: session end - preview jump behind sped-up clips, D key, 8x button, render name; editor and zip built twice, uncommitted - [[vfast-editor-clips]].
 - 2026-12-24 20:05: session end - the scripts of the zip merged into `register.bat` / `unregister.bat`, zip built again; where data is kept written down - [[vfast-editor-clips]], [[vfast-editor]].
 - 2026-12-24 19:43: vfast Editor phase 9 (packaging as a zip) built and tested, uncommitted - [[vfast-editor-clips]].
 - 2026-12-24 17:10: reload of outside changes, cue tool and skill vfast-voiceover built and tested; window tests now run on a hidden desktop - [[vfast-editor-outside-changes]].
