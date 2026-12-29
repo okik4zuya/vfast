@@ -14,6 +14,7 @@ from editor.inspector.project import AboutPage, ProjectPage, ShortcutsPage
 from editor.inspector.render import RenderPage
 from editor.inspector.script import ScriptPage
 from editor.inspector.settings import SettingsPage
+from editor.inspector.style import StylePage
 from editor.inspector.voice import CuePage
 from editor.stage import Stage
 from editor.zen import Zen
@@ -68,6 +69,8 @@ class Layout(ctk.CTkFrame):
         self.name.pack(side="left", padx=(14, 10))
         self.render_button = theme.button(bar, "Render", self.show_render, "main", 76)
         self.render_button.pack(side="right", padx=(6, 12))
+        self.style_button = theme.button(bar, "Style", self.show_style, "soft")
+        self.style_button.pack(side="right", padx=(6, 0))
         self.more = theme.button(bar, "•••", lambda: self.popup_menu(self.more), width=34)
         self.more.pack(side="right", padx=2)
         self.redo_button = theme.button(bar, "↷", self.redo, width=32)
@@ -132,6 +135,7 @@ class Layout(ctk.CTkFrame):
             return
         if self.page is not None and self.page.FILLS:
             self.page.set_width(self.page_width)
+        self._fit_header(event.width)
         if low == self.low:
             return
         self.low = low
@@ -202,6 +206,10 @@ class Layout(ctk.CTkFrame):
     def show_script(self):
         if not isinstance(self.page, ScriptPage):
             self.show_page(ScriptPage)
+
+    def show_style(self):
+        """The button opens the page, and closes it."""
+        self.page.close() if isinstance(self.page, StylePage) else self.show_page(StylePage)
 
     def show_project(self):
         self.show_page(ProjectPage)
@@ -296,3 +304,26 @@ class Layout(ctk.CTkFrame):
         self.redo_button.configure(state="normal" if m.history.can_redo else "disabled")
         self.render_button.configure(text=f"Rendering {self.job.percent}%" if self.job.running else "Render")
         theme.set_kind(self.render_button, "soft" if self.showing_render else "main")
+        self._fit_header()
+
+    def _fit_header(self, width: int = 0):
+        """What a narrow window has no room for: first the name of the Style, then the end of the file name."""
+        if (width or self.winfo_width()) < 2:
+            return
+        k, name, style = self.scale, os.path.basename(self.model.video or ""), self.model.style_text
+
+        def wide(b):
+            return max(theme.text_width(self, b.cget("text")) + 18 * k, b.cget("width") * k) + 16 * k
+        room = (width or self.winfo_width()) - sum(wide(b) for b in (self.render_button, self.more, self.redo_button, self.undo_button)) - \
+            theme.text_width(self, self.saved.cget("text")) - sum(wide(b) for b in (self.retry, self.rec_button) if b.winfo_manager()) - 44 * k
+        full = theme.text_width(self, name, 13, True)
+        if full + theme.text_width(self, style) + 30 * k > room:
+            style = "Style"
+        room -= theme.text_width(self, style) + 30 * k
+        if full > room:
+            while len(name) > 4 and theme.text_width(self, name + "…", 13, True) > room:
+                name = name[:-1]
+            name = name.rstrip() + "…"
+        if (name, style) != (self.name.cget("text"), self.style_button.cget("text")):
+            self.name.configure(text=name)
+            self.style_button.configure(text=style)

@@ -17,6 +17,7 @@ from core import editmerge
 from core import editspec as v1
 from core import music as mu
 from core import musicedit as me
+from core import style as st
 from core import vo_record as vr
 from core import voiceover as vo
 from core.clip_render import load_media, probe_media
@@ -594,6 +595,30 @@ class EditModel:
     def set_mute(self, ids: list[str], mute: bool) -> bool:
         """The own sound of these clips off or on."""
         return self._take(ce.set_mute(self.spec, self.seq, ids, mute))
+
+    def set_style(self, **values) -> bool:
+        """name, strength, brighter: for the whole video (core/style.py)."""
+        new = dict(self.spec["style"], **values)
+        if new != self.spec["style"]:
+            self.change(style=new)
+            return True
+        return False
+
+    def set_clip_style(self, ids: list[str], name: str) -> bool:
+        """A Style of their own for these clips; "" = that of the video."""
+        return self._take(ce.set_style(self.spec, self.seq, ids, name))
+
+    @property
+    def own_styles(self) -> int:
+        """How many clips have a Style of their own."""
+        return sum(bool(p.clip.style) for p in self.seq.items)
+
+    @property
+    def style_text(self) -> str:
+        """For the button: "Style: Vlog"."""
+        now = self.spec["style"]
+        what = st.STYLES[now["name"]].label if now["name"] != st.NONE else st.title(now)
+        return f"Style: {what}" if what else "Style"
 
     @property
     def all_clips(self) -> list[str]:

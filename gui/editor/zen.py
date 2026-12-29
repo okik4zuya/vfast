@@ -23,6 +23,7 @@ LEAVE = 1.0               # s after the pointer has left the timeline while the 
 TICK_MS = 80
 ZONE = 90                 # px at the bottom that call the timeline
 GAP = 8
+NARROW = 1150             # px: a screen with less has no room for the name of the Style
 BLOCK_PAGES = (BunchPage, ClipPage, ClipsPage, OverlayPage, CuePage, SongPage, SongsPage)
 
 
@@ -161,6 +162,8 @@ class Zen:
             b.pack(side="left", padx=2)
         self.more = theme.button(self.tools, "•••", lambda: ws.popup_menu(self.more), width=34)
         self.more.pack(side="left", padx=2)
+        self.style = theme.button(self.tools, "Style", ws.show_style, "soft")
+        self.style.pack(side="left", padx=(6, 0))
         self.render = theme.button(self.tools, "Render", ws.show_render, "main", 76)
         self.render.pack(side="left", padx=(6, 10))
         self.hide = theme.button(self.tools, "Hide (H)", self.toggle)
@@ -285,7 +288,7 @@ class Zen:
         n = len(m.warnings) + len(m.notices)
         bad = m.save_state == "error" or not m.writable
         state = (m.history.can_undo, m.history.can_redo, ws.render_button.cget("text"), ws.showing_render, n,
-                 ws.saved.cget("text") if bad else "", m.writable)
+                 ws.saved.cget("text") if bad else "", m.writable, "Style" if bad or ws.winfo_width() / ws.scale < NARROW else m.style_text)
         if state == self._seen.get("tools"):
             return
         self._seen["tools"] = state
@@ -295,6 +298,7 @@ class Zen:
         theme.set_kind(self.render, "soft" if state[3] else "main")
         self.mark.configure(text=f"! {n}")
         self.note.configure(text=state[5])
+        self.style.configure(text=state[7])
         for w in (self.note, self.retry, self.mark):
             w.pack_forget()
         if n:

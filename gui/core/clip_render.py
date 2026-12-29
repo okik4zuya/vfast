@@ -31,6 +31,7 @@ from core import clipspec as cs
 from core import edit_render as er
 from core import music as mu
 from core import music_render as mr
+from core import style as st
 from core import voiceover as vo
 from core.cut import atempo_chain
 from core.edit_render import RenderError, Result, Stopped, _FLAGS, _remove, sound_graph
@@ -185,17 +186,21 @@ def clip_job(spec: dict, seq: Sequence, p: Placed, quality: str, folder: str) ->
                 ready["path"] = os.path.basename(ready["path"])
             effects.append(ready)
     seek = round(max(p.clip.start - LEAD, 0.0), 6)
-    parts = [f"[0:v]{pick_filters(seq, p, seek)},{fit_filters(m, main)}[fit]"]
+    # noise goes before the frames are picked: there it knows the pictures before the clip, so nothing is seen where a piece begins
+    first = st.denoise(st.name_of(spec["style"], p.clip.style))
+    colors = "".join(f",{x}" for x in st.clip_colors(spec["style"], p.clip.style, _full_range(main)))
+    parts = [f"[0:v]{first + ',' if first else ''}{pick_filters(seq, p, seek)},{fit_filters(m, main)}{colors}[fit]"]
     label = "fit"
     if effects:
         parts.append(build_filter(effects, False, input_label="fit", output_label="over", prefix="o", movie_images=True)[0])
         label = "over"
     w, h = output_size(main, quality)
     size = "" if (w, h) == (main.width, main.height) else f"scale={w}:{h},setsar={main.sar.numerator}/{main.sar.denominator},"
-    parts.append(f"[{label}]{size}format=yuv420p[outv]")
+    fade = st.fade_filters(st.fade_frames(spec["style"], seq.frames, seq.fps), p.out, p.n, seq.frames, seq.fps)
+    parts.append(f"[{label}]{fade + ',' if fade else ''}{size}format=yuv420p[outv]")
     graph = ";\n".join(parts)
-    st = os.stat(m.path)
-    key = json.dumps([PIPELINE_VERSION, quality, er.QUALITY[quality], graph, seek, st.st_size, st.st_mtime])
+    file = os.stat(m.path)
+    key = json.dumps([PIPELINE_VERSION, quality, er.QUALITY[quality], graph, seek, file.st_size, file.st_mtime])
     return ClipJob(p, graph, seek, hashlib.sha256(key.encode("utf-8")).hexdigest()[:20])
 
 
@@ -244,6 +249,8 @@ def untouched(spec: dict, seq: Sequence, quality: str) -> bool:
     p = seq.items[0]
     return (p.clip.file == cs.MAIN and p.clip.speed == 1 and p.clip.start <= m.first + seq.slack(cs.MAIN)
             and p.clip.end >= m.end - seq.slack(cs.MAIN) and not cs.clip_overlays(spec, seq, p.clip.id)
+            and not st.clip_colors(spec["style"], p.clip.style) and not st.denoise(st.name_of(spec["style"], p.clip.style))
+            and not st.fade_frames(spec["style"], seq.frames, seq.fps)
             and m.codec in er.COPY_CODECS and os.path.splitext(m.path)[1].lower() in er.COPY_EXTS)
 
 
@@ -540,7 +547,8 @@ class ClipRender(er.Render):
         bed = self._bed(total, placements, tmp)
         self.on_progress("voice", 0.1)
         spans = er.cue_spans(placements, total) if self.spec["original"] != "keep" else []
-        graph = sound_graph(total, rate, original, voice is not None, spans, bed.filters() if bed else "")
+        graph = sound_graph(total, rate, original, voice is not None, spans, bed.filters() if bed else "",
+                            st.fade_frames(self.spec["style"], seq.frames, seq.fps) / float(seq.fps))
 
         sound = ["-f", "s16le", "-ar", str(rate), "-ac", "2", "-i", "pipe:0"] if original else []
         track = [*(["-i", os.path.abspath(voice)] if voice else []), *(bed.input(tmp) if bed else [])]
@@ -608,7 +616,7 @@ class ClipRender(er.Render):
         """The original sound of the whole edit as raw 16 bit stereo, exact to the sample."""
         for run in sound_runs(seq, rate):
             m, need = seq.media[run.file], (run.last - run.first) * SAMPLE
-            if m.has_audio and not run.mute and (run.speed == 1 or self.spec["fast_audio"] == "keep"):
+            if m.has_audio and not run.mute and (run.speed <= 1 or self.spec["fast_audio"] == "keep"):
                 lead = min(LEAD, run.start)
                 cmd = [ffmpeg_path(), "-v", "error", "-nostdin", "-ss", f"{run.start - lead:.6f}",
                        "-t", f"{lead + run.end - run.start + 0.5:.6f}", "-i", os.path.abspath(m.path), "-map", "0:a:0", "-af",

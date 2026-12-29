@@ -45,6 +45,8 @@ place them in `bin/`:
 
 - ffmpeg / ffprobe / ffplay: https://www.gyan.dev/ffmpeg/builds/ (full build)
 - mpv: https://mpv.io/installation/
+- only for vfast Downloader: `yt-dlp_win.zip` from https://github.com/yt-dlp/yt-dlp/releases, unpacked to `bin/yt-dlp/`
+  (`yt-dlp.exe` and `_internal` side by side), and `deno.exe` from https://github.com/denoland/deno/releases
 
 The RNNoise denoise model is already included at `bin/models/rnnoise-general.rnnn`.
 
@@ -61,6 +63,11 @@ makensis gui\installer.nsi
 This produces `dist\vfast.exe` and `vfast-setup.exe` (needs [NSIS](https://nsis.sourceforge.io/)).
 The app version lives in one place, `gui/VERSION`; the About tab, the installer and the exe all
 read it.
+
+## vfast Downloader
+
+`build-downloader.bat` builds `dist\vfast-downloader\` (with its own `bin\`) and a Desktop shortcut; version in
+`gui/DOWNLOADER_VERSION`. From source: `venv-gui\Scripts\python gui\downloader.py`.
 
 ## vfast Editor
 

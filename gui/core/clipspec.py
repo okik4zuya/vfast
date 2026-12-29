@@ -6,7 +6,8 @@
      "overlay": [{"id": "o1", "type": "blur", ..look.., "parts": [{"clip": "v1", "from": 14.0, "to": 20.0}]}],   = stacking
      "voice":   {.., "cues": [{.., "on": "v1", "at": 16.0}]},
      "fast_audio": "mute" | "keep", "original": "mute" | "keep", "source": {fingerprint of the opened video},
-     "music":   {..}}                                       the Music track, on final time: core/music.py
+     "music":   {..},                                       the Music track, on final time: core/music.py
+     "style":   {..}}                                       the look of the whole video: core/style.py
 
 - All times are seconds of the clip's FILE (core/sequence.py). A cue's length is final time.
 - m1 is the opened video, always the file beside this one: no path, its fingerprint is "source" (core/sidecar.py stamps it).
@@ -16,6 +17,8 @@
 - "lead": true marks a copy made by "Copy to start"; "mute": true = the clip's own sound is not heard (a cue on it is).
 - "gain": dB of the clip's own sound, only there when not 0; "mute" wins. "hush": true beside "mute" = "Music first" muted it, so
   "Background" may switch it on again; a clip the user muted has no "hush".
+- "style" in a clip: only there when it has a Style of its own ("none" = plain); without it that of the video counts.
+- "fast_audio" is about clips faster than 1x; a slow one always has its sound.
 
 Reading and converting is here; changing an edit is core/clipedit.py, rendering core/clip_render.py. No tkinter.
 """
@@ -28,6 +31,7 @@ from fractions import Fraction
 
 from core import editspec as v1
 from core import music as mu
+from core import style as st
 from core import voiceover as vo
 from core.editspec import Warn, overlay_problem, voice_home, work_dir  # noqa: F401  (the same in both versions)
 from core.overlay import effect_problem
@@ -39,9 +43,9 @@ from core.sidecar import Schema, SpecSession, read_sidecar, sidecar_path, source
 SPEC_VERSION = 2
 MAIN = "m1"
 MAX_CLIPS = 2000
-SPEED_MIN, SPEED_MAX = 1.0, 8.0
+SPEED_MIN, SPEED_MAX = 0.5, 8.0
 PREFIX = {"files": "m", "clips": "v", "overlay": "o", "voice": "c", "songs": mu.FILE_ID, "music": mu.ITEM_ID}
-EDITABLE = ("files", "clips", "overlay", "voice", "fast_audio", "original", "music")
+EDITABLE = ("files", "clips", "overlay", "voice", "fast_audio", "original", "music", "style")
 
 
 # ---- spec -----------------------------------------------------------------------------------------------------
@@ -51,7 +55,8 @@ def main_file() -> dict:
 
 def default_edit() -> dict:
     return {"version": SPEC_VERSION, "files": [main_file()], "clips": None, "overlay": [], "voice": v1.default_voice(),
-            "fast_audio": "mute", "original": "mute", "music": mu.default_music(), "source": None}
+            "fast_audio": "mute", "original": "mute", "music": mu.default_music(), "style": st.default_style(),
+            "source": None}
 
 
 def is_default_edit(spec: dict) -> bool:
@@ -113,6 +118,7 @@ def sanitize_edit(raw) -> tuple[dict, list[str]]:
             gain = min(max(number(r.get("gain")) or 0.0, mu.GAIN_MIN), mu.GAIN_MAX)
             clips.append({"id": r.get("id", ""), "file": r["file"], "in": a, "out": b, "speed": speed,
                           **{k: True for k in ("lead", "mute") if r.get(k) is True}, **({"gain": gain} if gain else {}),
+                          **({"style": r["style"]} if st.is_style(r.get("style")) else {}),
                           **({"hush": True} if r.get("hush") is True and r.get("mute") is True else {})})
         if len(raw["clips"]) > MAX_CLIPS:
             warnings.append(f"only the first {MAX_CLIPS} clips are used")
@@ -138,6 +144,7 @@ def sanitize_edit(raw) -> tuple[dict, list[str]]:
             spec[key] = raw[key]
     spec["music"], warns = mu.sanitize(raw.get("music"))
     warnings += warns
+    spec["style"] = st.sanitize(raw.get("style"))
     spec["source"] = _source(raw)
     return spec, warnings
 
@@ -302,7 +309,7 @@ def clip_rows(spec: dict, main: Media) -> list[dict]:
 def sequence_of(spec: dict, media: dict[str, Media]) -> Sequence:
     """`media`: file id -> Media, for every file of the edit (core/clip_render.load_media). The project has the rate of m1."""
     main = media[MAIN]
-    return Sequence([Clip(r["id"], r["file"], r["in"], r["out"], r["speed"], r.get("mute", False), r.get("gain", 0.0))
+    return Sequence([Clip(r["id"], r["file"], r["in"], r["out"], r["speed"], r.get("mute", False), r.get("gain", 0.0), r.get("style", ""))
                      for r in clip_rows(spec, main)], main.fps, media)
 
 

@@ -66,6 +66,7 @@ class Clip:
     speed: float = 1.0
     mute: bool = False           # its own sound is not heard
     gain: float = 0.0            # dB of its own sound
+    style: str = ""              # its own Style (core/style.py); "" = that of the video
 
 
 @dataclass(frozen=True)

@@ -292,7 +292,7 @@ class _Following:
         if len(self.recent) < 25 or abs(sorted(self.recent)[12]) < OFF:
             return False
         here = track.seq.at(t)
-        return here is None or here[0].speed == 1
+        return here is None or here[0].speed <= 1
 
     def set_speed(self, x: float):
         if x != self.speed:

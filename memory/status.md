@@ -5,27 +5,34 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-29 10:01
+  updated: 2026-12-29 12:15
 ---
 
 # vfast — Status
 
 ## Current state
 
-**2026-12-29 08:06. HEAD 71205fc, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.** Uncommitted: the two items below and `memory/`. No exe or zip was built from them.
-- **Uncommitted, not click-tested:** Copy to start takes the voice along - [[vfast-editor-clips]].
-- **Uncommitted, not click-tested, not listened to:** music (phases B and C): Music track, "Audio…", Music and Song pages, volume per clip, tracklist, preview with a second player, tick box for "Each clip as a file"; 876 of 877 tests OK (the other one needs a real screen) - [[vfast-editor-music]].
+**2026-12-29 12:15. HEAD bdda80a, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.** No Editor exe or zip was built from the three items below.
+- **Uncommitted, not click-tested:** Editor phase D1: Style for the video or a clip, Brighter, Strength, fade, 0.5x; preview equals render; all tests OK but the one that needs a real screen - [[vfast-editor-music]].
+- **Committed (bdda80a), click-test not reported:** Copy to start takes the voice along - [[vfast-editor-clips]].
+- **Committed (bdda80a), click-test and listening not reported:** music (phases B and C): Music track, "Audio…", Music and Song pages, volume per clip, tracklist, preview with a second player, tick box for "Each clip as a file"; 876 of 877 tests OK (the other one needs a real screen) - [[vfast-editor-music]].
 - **Committed (71205fc), built into `dist/vfast-editor/` and the zip, not click-tested by the user:** no jump behind a sped-up clip any more; D deletes; 8x button (1x gone); name of the rendered file can be typed; speed keys 1-8 - [[vfast-editor-clips]].
 - Committed, click-test not reported: zen mode [[vfast-editor-zen-mode]], script page [[vfast-editor-script-page]], changes from outside [[vfast-editor-outside-changes]], Trim / Cut on the new timeline [[timeline-migration]].
 - Committed (71205fc): Screen Recorder goes on by itself after a UAC prompt / lock froze the picture; recorder exe rebuilt and confirmed by the user on a real recording, vfast.exe not rebuilt - [[screen-record]].
-- **Next: the user's click-test and listening (music and Copy to start together; list given in chat), then the commit when the user asks, then phase D** - "Handoff to phase D" in [[vfast-editor-music]].
-- **vfast.exe is deprecated (user, 2026-12-29).** Plans written, no code: vfast Downloader [[vfast-downloader]], one package for the three apps [[vfast-suite]]. Phase 1 of the Downloader waits for the user's go. Editor phase D planned anew: one-click Styles [[vfast-editor-music]].
+- **Next: the user's click-test (D1, music, Copy to start; list given in chat), then phase D2** - "Handoff to phase D2" in [[vfast-editor-music]].
+- **vfast.exe is deprecated (user, 2026-12-29).** Plans: vfast Downloader [[vfast-downloader]], one package for the three apps [[vfast-suite]]. No code for the suite yet.
+- **Uncommitted, tried by the user, all OK:** vfast Downloader phases 1-3 (engine, window, playlists, history, update).
+- **Uncommitted, exe tested by Claude, not yet by the user:** vfast Downloader phase 4: Play in mpv, icon, `dist/vfast-downloader/` (664 MB, opens in 1-2 s), Desktop shortcut. Next: the user's try of the exe, commit, then the suite - [[vfast-downloader]], [[vfast-suite]].
 - Put off, plan only: [[vfast-editor-voice-edit]].
 - Waiting for the user: TTS route [[voiceover-engines]], speed-up phase 3 [[cut-speed-ranges]], listening [[denoise-voice-presets]].
 - Open click-tests and rebuilds: `todo-list.md`.
 
 ## Archive
 
+- 2026-12-29 12:15: vfast Downloader phase 4 (mpv, icon, exe, shortcut) built and tested, uncommitted - [[vfast-downloader]].
+- 2026-12-29 11:39: vfast Downloader phase 3 built and tested, uncommitted - [[vfast-downloader]].
+- 2026-12-29 11:28: vfast Downloader phases 1 and 2 built, tested and tried by the user, uncommitted - [[vfast-downloader]].
+- 2026-12-29 11:19: Editor phase D1 (Styles, Brighter, fade, 0.5x) built and tested, uncommitted - [[vfast-editor-music]].
 - 2026-12-29 08:06: music window (phase C) built, preview sync measured, uncommitted - [[vfast-editor-music]].
 - 2026-12-29 06:58: Copy to start with voice, then the music engine (phase B) built and tested, uncommitted - [[vfast-editor-clips]], [[vfast-editor-music]].
 - 2026-12-29 05:19: phase A of the music plan: sync of a second player measured, go; music as pieces; handoff to B - [[vfast-editor-music]].

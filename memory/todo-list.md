@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-29 10:01
+  updated: 2026-12-29 12:15
 ---
 
 # vfast — To-Do
@@ -201,11 +201,18 @@ metadata:
 - [ ] vfast Editor: click-test Copy to start with voice - see [[vfast-editor-clips]]
 - [x] vfast Editor music: phase C, window (uncommitted) - see [[vfast-editor-music]]
 - [ ] vfast Editor music: user click-test and listening of phase C (import, gestures, levels, ducking, halt behind sped-up clips, no music while recording) - see [[vfast-editor-music]]
-- [ ] vfast Editor phase D1: Styles (picture), Brighter with levels, fade, 0.5x button - see [[vfast-editor-music]]
+- [x] vfast Editor phase D1: Styles (picture), Brighter with levels, fade, 0.5x button (uncommitted) - see [[vfast-editor-music]]
+- [ ] vfast Editor phase D1: user click-test; judge the colours and Brighter 1-3 on an own dark recording; decide Fix dark beside Brighter, and the "Soon" tile - see [[vfast-editor-music]]
 - [ ] vfast Editor phase D2: sound of the Styles (voice cleaned, loudness), replaces Denoise - see [[vfast-editor-music]]
 - [ ] vfast Editor music: phase E, zip - see [[vfast-editor-music]]
-- [ ] vfast Downloader phase 1 (engine; first the four tries: Stop with children, large playlist, update, Deno on 8 GB) - see [[vfast-downloader]]
-- [ ] vfast Downloader phases 2-4 (window, playlist / audio / history, icon + build) - see [[vfast-downloader]]
+- [x] vfast Downloader phase 1 (engine; first the four tries: Stop with children, large playlist, update, Deno on 8 GB) - see [[vfast-downloader]]
+- [x] vfast Downloader phase 2 (window), tried by the user - see [[vfast-downloader]]
+- [x] vfast Downloader: quality choices per video (what it really has, with sizes) - see [[vfast-downloader]]
+- [x] vfast Downloader phase 3 (playlist tick list, history, going on after a restart, update button) - see [[vfast-downloader]]
+- [x] vfast Downloader phase 3: user click-test - see [[vfast-downloader]]
+- [x] vfast Downloader phase 4 (Play in mpv, icon, build, test of the exe, shortcut) - see [[vfast-downloader]]
+- [ ] vfast Downloader: user tries the exe from the shortcut, then commit (phases 1-4) - see [[vfast-downloader]]
+- [ ] vfast Downloader: put the text of the empty list in the middle - see [[vfast-downloader]]
 - [ ] vfast suite: one build and one installer for Editor, Recorder, Downloader, after the Downloader - see [[vfast-suite]]
 - [ ] vfast Editor: "Audio only" at render, replaces Extract Audio (put off) - see [[vfast-suite]]
 - [ ] yt2s: its venv's yt-dlp (2025.1.26) fails on YouTube; raise the pins in yt2s/ and gui/ requirements - see [[vfast-downloader]]

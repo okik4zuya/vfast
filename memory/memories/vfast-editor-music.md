@@ -5,12 +5,12 @@ metadata:
   type: project
   tier: T1
   created: 2026-12-29 04:45
-  updated: 2026-12-29 10:01
+  updated: 2026-12-29 11:19
 ---
 
 # vfast Editor - music, looks, slow motion
 
-Status: **phases A (preview trial), B (engine) and C (window) done 2026-12-29, B and C uncommitted, C not click-tested and not listened to. Next: the user's click-test and listening, then phase D, see "Handoff to phase D".** Builds on [[vfast-editor-clips]]; replaces M6 of [[vfast-editor-merge-split-audio]].
+Status: **phases A (preview trial), B (engine) and C (window) done 2026-12-29, committed as bdda80a; click-test and listening of C not reported. Next: the user's click-test and listening, then phase D, see "Handoff to phase D".** Builds on [[vfast-editor-clips]]; replaces M6 of [[vfast-editor-merge-split-audio]].
 The code facts below were read on 2026-12-29 (HEAD 71205fc); nothing was tried.
 
 ## Why
@@ -140,6 +140,13 @@ One button **Style**: pick one, it holds for the **whole video** and covers colo
 - Slow: one button **0.5x** beside 8x, nothing else to set. `SPEED_MIN` in `clipspec.py` is 1.0 now. **Slow clips keep their sound**; `fast_audio` (default mute, applies to every speed other than 1) must then count only above 1x.
   Check `Sequence` frame counts, `pick_filters`, `pieces`, the Lua script; `atempo_chain` handles 0.5. Frames are repeated, not invented: 60 fps material in a 30 fps project stays smooth, 30 fps material judders (say so in the page).
 
+**Where it is (user chose A, 2026-12-29).** Clickable mockup: https://claude.ai/artifact/LJDfx6xkhaMSZPKKnAH8AT (private; its picture and colours are samples, not the real Styles).
+- Header: a soft button left of Render, between it and `•••`; its text is the Style in use (`Style: Vlog`, only `Style` when none). It opens the page **Style** in the right-hand panel (268 px), from any state: two clicks.
+- Page, top to bottom: Brighter `Off 1 2 3`; seven small pictures in **three columns** (None + six; two columns did not fit without scrolling); one line saying what the Style contains; Strength `Light Normal Strong`.
+- Clip page: `0.5x` first in the row of speeds; `Style of this clip`: `Same as video | Own`, Own shows the same pictures. The timeline marks a clip with its own Style or speed.
+- Render page: names the Style and says when all clips have to be rendered again.
+- Not designed yet: zen mode ([[vfast-editor-zen-mode]]), 760x520, several clips selected, how a long Style name fits the header beside "Not saved…".
+
 Measured 2026-12-29 (bundled ffmpeg, 1080p30 test picture, 4 cores, decoding included, plain decoding = 5.4x): eq 4.6x, hue 4.2x, curves 3.6x, noise 5.3x, hqdn3d 2.2x, colortemperature 1.1x, unsharp 1.05x,
 vignette 0.68x, lut3d 0.48x, **colorbalance 0.28x**; the old cinematic chain 0.19x. So Cinematic and Warm are built anew with `curves` (colours to be judged again), no colorbalance, vignette or lut3d.
 Sharpening is too slow to count on in the preview: leave it to the render or try another way. All colour filters above can be switched with `enable=` (ffmpeg's own list; not tried in mpv).
@@ -147,7 +154,7 @@ Sharpening is too slow to count on in the preview: leave it to the render or try
 Dropped (user agreed): the 25 packs, grain, vignette, vintage, cool, slow zoom, sharpen / denoise picture as own choices, 1:1. Caption and watermark: the Editor's text and image overlays do that.
 Put off: 9:16 (only if the user makes Shorts regularly), Extract Audio (one choice "Audio only" at render).
 
-- **D1.** Picture part of the Styles, Brighter, fade, 0.5x button. Done when preview and render show the same frame (sharpening apart, if it stays out of the preview) and only changed clips are encoded again. A new Style for the whole video encodes every clip again: show that before the render.
+- **D1 - DONE, see "Phase D1 as built".** Picture part of the Styles, Brighter, fade, 0.5x button. Done when preview and render show the same frame (sharpening apart, if it stays out of the preview) and only changed clips are encoded again. A new Style for the whole video encodes every clip again: show that before the render.
 - **D2.** Sound part of the Styles: voice cleaned (`core/voice_clean.py`) and loudness evened, on the original sound of the clips, not on music or cues. Replaces the Denoise panel. Until then Tutorial has nothing to show: leave it out of D1 or say "sound follows".
 
 **E. Packaging.** Zip built again with the editor closed, tried from the extracted folder, README and `EDITOR_VERSION` 0.2.0 (proposed).
@@ -307,7 +314,7 @@ All screens were looked at in 760x520, 1366x768 and zen mode with four tracks (v
 
 **Not tested:** listening of any kind; the real mouse; a real recording with the microphone while there is music (the player's silence is tested, the recording with a fake); an hour of real music in the window; two editors open on one video.
 
-## Handoff to phase D (Style, fades, 0.5x)
+## Handoff to phase D (Style, fades, 0.5x) - used, see "Phase D1 as built"
 - Plan rewritten 2026-12-29, read "D." above first: one Style for the whole video, a clip's own Style is optional.
 - Rows of a clip page: `Page.number(name, read, write, lo, hi)` in `inspector/base.py` (None = several values); `gain_row` / `show_gain` in `inspector/clip.py` are the pattern for one and for several clips.
 - What the player needs per clip goes through `preview.speeds()` as one more element of a segment (5 = mute, 6 = gain); without it the element is left out, tests check that an edit without news sends 4.
@@ -315,10 +322,41 @@ All screens were looked at in 760x520, 1366x768 and zen mode with four tracks (v
 - A black fade at a clip's end does not touch the music, which lies on final time.
 - `render_job`, `rendered.signature`: a new field of a clip counts as an edit by itself.
 
+## Phase D1 as built (2026-12-29, uncommitted, not click-tested, colours not judged by the user)
+**Trial (before any window; throw-away scripts).** 1080p30, 4 cores. ffmpeg: plain 4.7x, looks 4.6-6.5x, Fix dark 2.8x. mpv embedded: 0 dropped frames at 1x for every look, also with Blur.
+At 4x: plain 0, Cinematic 30, Fix dark reaches only 2.8x, so the preview leaves out the noise filter on clips faster than 1x. Click to seen: 0.15-0.6 s paused (Fix dark up to 0.9), no halt while playing.
+Preview against a lossless render: largest difference 0 for 6 looks x 3 kinds of colour data; 2 at the edge of text. 0.5x: sound on, picture within 0.09 s of the clock, 0 drops.
+
+**Engine.** `core/style.py` (pure) holds all numbers. Filters are `lutyuv` (Brighter gamma, contrast and saturation in one table), `colorcorrect` (tint), `hqdn3d` (Fix dark): YUV only, **not `curves`** as planned (RGB, slower, other result per player).
+- Spec: `style {name, strength, brighter}`, clip `style` only when it is its own; version stays 2. An older editor drops both when it saves.
+- Order: fit, noise, Brighter + Style, overlays, fade. Brighter holds for every clip, also one with its own Style. Strength changes colours only.
+- Fade 0.5 s at the start and end of the whole video for Vlog, Cinematic, Warm, B&W; first and last frame are black; the original sound fades along, voice and music do not. "Each clip as a file" fades every file at both ends.
+- `SPEED_MIN` 0.5; `fast_audio` and the silent flag of the Lua script count only above 1x.
+- `rendered.py` notes the Style of a render, so the page Render can say that all clips are rendered again.
+
+**Window.** `inspector/style.py` (`Looks`, `OwnStyle`, `StylePage`), `editor/looks.py` (small pictures by ffmpeg in a thread).
+- Button left of Render opens and closes the page. When the header is narrow its text falls back to `Style` first, then the file name is shortened. Zen: same button beside Render in the tools; name only from 1150 px.
+- 760x520: smaller pictures, words beside the rows, whole page without scrolling. Pictures always in three columns (four cut off "Cinematic").
+- Several clips: `Same as video | Own` for all of them, plus a row of speeds that was not there before. 0.5x has no key; pressing the chosen speed again = 1x.
+- Tutorial: dimmed tile with "Soon", cannot be chosen, the line under the pictures says why. Proposal for the time until D2; the other way is leaving it out.
+- Choosing a Style with a fade while the playhead stands in it moves the playhead out, with a toast; else the choice would show black.
+
+**Tests.** New: `test_style` 15, `test_editor_style_window` 13, `test_editor_style_e2e` 1. All old modules run: only `test_what_is_seen` fails, as before (needs a real screen). `test_speed_of_one_clip` had its list of speeds and its message raised to 0.5x.
+Run `test_clip_render` and `test_music_render` by class: as a whole they take longer than 560 s beside two other groups.
+
+**Traps.** `mpv --vf=` with an empty graph fails. A clip that starts at file time 0 has no quarter-frame offset, so the fade takes its times from `player_fade`. `CTkFrame` has its own `_draw`, `Page` its own `box`. A `CTkButton` is about 16 px wider than its picture. `ask("time-pos") or -9` in the e2e helper never matches 0.
+
+**Open.** Values of the looks and of Brighter are guesses, never seen on a really dark recording of the user (only on a darkened copy). Keep both Fix dark and Brighter, or merge?
+
+## Handoff to phase D2 (sound of the Styles)
+- In `STYLES` set Tutorial `ready=True` and rewrite its `says`; `soon()` in `looks.py` then goes away.
+- Sound goes on the original sound of the clips (`edit_render.sound_graph`, beside `fade=`), not on music or cues. The preview has only `volume-gain` in the Lua script: cleaning needs a filter there or a prepared file; try that first.
+- `style.same_picture` must stay blind to sound, so a new sound encodes no picture.
+
 ## Handoff to phase E (zip)
 - New modules are ordinary imports; no new data file; `assets/mpv/vfast_clips.lua` changed. mpv needs `volume-gain` (there in the bundled 0.41).
 - Try in the extracted program: Audio…, playing with music, closing (no `mpv.exe` or `ffmpeg.exe` may stay behind).
-- README: Music track, volume per clip, tick box; `EDITOR_VERSION` 0.2.0.
+- README: Music track, volume per clip, tick box, Style, Brighter, 0.5x; `EDITOR_VERSION` 0.2.0.
 
 ## Open points
 - The user listens to the demo of phase A (halts of the music with the picture: OK, or let it run on?).
@@ -327,6 +365,8 @@ All screens were looked at in 760x520, 1366x768 and zen mode with four tracks (v
 - Levels (MU3, ducking) are guesses until the user has listened.
 
 ## Change log
+- 2026-12-29 11:19: Phase D1 (Styles, Brighter, fade, 0.5x) built and measured; handoff to D2.
+- 2026-12-29 10:19: Phase D: place of the Style button and page decided (mockup A).
 - 2026-12-29 10:01: Phase D rewritten (plan only): one-click Styles, Brighter with levels, 0.5x, D1 / D2; filter speeds measured.
 - 2026-12-29 08:06: Phase C (window, preview, render page) built and measured; handoff to D and E.
 - 2026-12-29 06:37: Phase B (engine) built and measured; handoff to C.

@@ -12,7 +12,8 @@ from tkinter import filedialog, messagebox
 from core import clipedit as ce
 from core import clipspec as cs
 from core import music_render as mr
-from core.clip_render import probe_media
+from core import style as st
+from core.clip_render import _full_range, probe_media
 from core.edit_render import RenderError, name_problem, named_output
 from core.live_overlay import LiveOverlay
 from core.overlay_assets import effect_size, image_size
@@ -26,6 +27,7 @@ from editor.edit_timeline import focus_is_text
 from editor.eleven import Eleven
 from editor.inspector.script import ScriptPage
 from editor.layout import Layout
+from editor.looks import Pictures, dress
 from editor.music_player import MusicPlayer, used_folder
 from editor.recording import Mics, Recording
 from editor.render_job import RenderJob
@@ -93,6 +95,7 @@ class Workspace(Layout):
         self.each = self.only = False         # Render page: a file per clip; only of the selected ones
         self.each_music = True                # and with the music that lies under it
         self.render_name = ""                 # what was typed there; "" = the usual name
+        self.pictures = Pictures(post, lambda seq, t: grab_final(seq, t))
         super().__init__(parent, model, RenderJob(post, self._render_changed))
         self.live = LiveOverlay()
         self.embed = self.stage.embed
@@ -183,11 +186,13 @@ class Workspace(Layout):
         m = self.model
         if not m.seq.items:
             return ""
+        under = preview.under(m.spec, m.seq)
         try:
-            return self.live.graph(cs.player_overlays(m.spec, m.seq), m.seq.player_length, preview.fit(m.seq))
+            graph = self.live.graph(cs.player_overlays(m.spec, m.seq), m.seq.player_length, under)
         except OSError as exc:                            # the pictures of the texts are written to the disk
             self.toast(f"The overlays cannot be shown: {self.explain(exc)}")
-            return preview.fit(m.seq)
+            graph = under
+        return ",".join(x for x in (graph, st.player_fade(m.spec["style"], m.seq)) if x)
 
     def explain(self, error) -> str:
         return trouble.explain(error, os.path.dirname(self.model.video or ""))
@@ -248,6 +253,33 @@ class Workspace(Layout):
             self.t = t
         self.t = self._on_frame(min(self.t, new.length))
         self.timeline.set_playhead(self.t)
+
+    # ---- Style --------------------------------------------------------------------------------------------------
+    def pick_style(self, **values):
+        """name, strength or brighter of the whole video. A new fade makes the picture black where the playhead may stand (it stands
+        at the start after opening): then it moves out of there, so what was chosen is seen."""
+        m = self.model
+        before = st.fade_frames(m.spec["style"], m.seq.frames, m.seq.fps)
+        if not m.set_style(**values) or before or self.playing:
+            return
+        n = st.fade_frames(m.spec["style"], m.seq.frames, m.seq.fps)
+        at, last = round(self.t / m.frame), m.seq.frames - 1 - n
+        if n and not n <= at <= last:
+            self.seek((n if at < n else last) * m.frame)
+            self.toast("It fades here, so the playhead moved a little.")
+
+    def moment_of(self, clip_id: str = "") -> float:
+        """Where the small pictures of the Styles come from: the playhead, or the middle of the clip when it is not in it."""
+        m = self.model
+        a, b = m.seq.seconds(m.seq[clip_id]) if clip_id in m.seq else (0.0, m.total)
+        return self.t if a <= self.t < b else (a + b) / 2
+
+    def want_pictures(self, t: float, strength: str, brighter: int, show):
+        seq = self.model.seq
+        here = seq.at(t)
+        if here is not None:
+            main = seq.media[cs.MAIN]
+            self.pictures.want((seq.media[here[0].file].path, round(here[1], 3)), seq, t, strength, brighter, _full_range(main), show)
 
     # ---- the model changed -------------------------------------------------------------------------------------
     def _changed(self):
@@ -689,12 +721,15 @@ class Workspace(Layout):
         self.timeline.set_playhead(t)
         self._still_wish += 1
         wish = self._still_wish
+        look, full = st.clip_colors(self.model.spec["style"], seq.at(t)[0].style, _full_range(seq.media[cs.MAIN])), _full_range(seq.media[cs.MAIN])
         self.toast("Loading the picture…")
 
         def work():
             try:
                 img = grab_final(seq, t)
-            except OSError:
+                if img is not None and look:
+                    img = dress(img, [look], full)[0]
+            except (OSError, ValueError):
                 img = None
             self.post(lambda: self._show_still(wish, img, t, seq))
         threading.Thread(target=work, daemon=True).start()
@@ -881,6 +916,7 @@ class Workspace(Layout):
         self.eleven.closed = True
         self.cue_player.close()
         self.waves.close()
+        self.pictures.close()
         self.loudness.close()
         self.watch.close()
         self.player.stop()

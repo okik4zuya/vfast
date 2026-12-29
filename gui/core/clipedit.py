@@ -40,7 +40,8 @@ def _start(spec: dict, seq: Sequence) -> dict:
     new = _copy.deepcopy(spec)
     if new["clips"] is None:
         new["clips"] = [{"id": p.clip.id, "file": p.clip.file, "in": p.clip.start, "out": p.clip.end, "speed": p.clip.speed,
-                         **({"mute": True} if p.clip.mute else {}), **({"gain": p.clip.gain} if p.clip.gain else {})}
+                         **({"mute": True} if p.clip.mute else {}), **({"gain": p.clip.gain} if p.clip.gain else {}),
+                         **({"style": p.clip.style} if p.clip.style else {})}
                         for p in seq.items]
     return new
 
@@ -144,6 +145,17 @@ def set_gain(spec: dict, seq: Sequence, ids: str | list[str], gain: float) -> Ch
         row.pop("gain", None)
         if gain:
             row["gain"] = gain
+    return Change(new, ids) if ids else Change(spec, changed=False)
+
+
+def set_style(spec: dict, seq: Sequence, ids: str | list[str], style: str) -> Change:
+    """A Style of their own for these clips; "" = that of the video again."""
+    new, ids = _start(spec, seq), [i for i in ([ids] if isinstance(ids, str) else ids) if i in seq and seq[i].clip.style != style]
+    for i in ids:
+        row = _row(new, i)
+        row.pop("style", None)
+        if style:
+            row["style"] = style
     return Change(new, ids) if ids else Change(spec, changed=False)
 
 

@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-29 10:01
+  updated: 2026-12-29 12:15
 ---
 
 # vfast — Memory Index
@@ -36,12 +36,14 @@ metadata:
 - [vfast-editor-zen-mode.md](memories/vfast-editor-zen-mode.md) — zen mode (built, committed 69f3bc6): F11, floating timeline, H; trial numbers, rules, traps, gaps
 - [vfast-editor-script-page.md](memories/vfast-editor-script-page.md) — voiceover workflow (plan, core/cueplan.py), growing cue box, Ctrl+↑/↓, Script page; typing delay, traps
 - [vfast-editor-outside-changes.md](memories/vfast-editor-outside-changes.md) — editor reloads what Claude writes to .edit.json, core/cuetool.py, skill vfast-voiceover, tests on a hidden desktop
-- [vfast-editor-music.md](memories/vfast-editor-music.md) — phases A-C built (preview trial, engine, window; C not click-tested), D (one-click Styles, Brighter, 0.5x; planned anew 2026-12-29) next: Music track, playlist, volume per clip, ducking, tracklist; phases A-E
-- [vfast-downloader.md](memories/vfast-downloader.md) — plan (not built): standalone downloader, queue, layout, phases, yt-dlp facts of 2026.12.12
+- [vfast-editor-music.md](memories/vfast-editor-music.md) — phases A-C and D1 built (music; one-click Styles, Brighter, 0.5x; not click-tested), D2 (sound of the Styles) next: Music track, playlist, volume per clip, ducking, tracklist; phases A-E
+- [vfast-downloader.md](memories/vfast-downloader.md) — standalone downloader: all 4 phases built (engine, window, playlists, updating, exe, shortcut), decisions, how to drive the exe in a test, measurements, yt-dlp facts of 2026.12.12
 - [vfast-suite.md](memories/vfast-suite.md) — plan (not built): Editor + Recorder + Downloader in one folder with one bin/; vfast.exe deprecated, gaps left
 
 ## Change log
 
+- 2026-12-29 12:15: [[vfast-downloader]] line: phase 4 done.
+- 2026-12-29 11:19: [[vfast-editor-music]] line: phase D1 done.
 - 2026-12-29 10:01: [[vfast-editor-music]] line: phase D planned anew.
 - 2026-12-29 09:41: Added [[vfast-downloader]] and [[vfast-suite]] (plans only).
 - 2026-12-29 08:06: [[vfast-editor-music]] line: phase C done.

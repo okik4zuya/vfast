@@ -25,6 +25,7 @@ from core import music as mu
 from core import timeline_geom as tg
 from core.clipspec import MAIN
 from editor import theme
+from core.style import NONE, STYLES
 from editor.geometry import cuts, stack_rows
 from editor.model import ROWS, EditModel, Strip
 from editor.waves import RATE
@@ -42,7 +43,8 @@ def block_label(model: EditModel, track: str, row: dict, span) -> str:
     if track == "clips":
         clip = model.seq[row["id"]].clip
         other = "" if clip.file == MAIN else os.path.splitext(os.path.basename(model.media[clip.file].path))[0].replace(" · ", " ")
-        name = (other or model.name(track, row["id"])) + ("" if clip.speed == 1 else f"  {clip.speed:g}x") + ("  muted" if clip.mute else "")
+        name = (other or model.name(track, row["id"])) + ("" if clip.speed == 1 else f"  {clip.speed:g}x") + (
+            f"  {STYLES[clip.style].label}" if clip.style not in ("", NONE) else "  No style" if clip.style else "") + ("  muted" if clip.mute else "")
         return f"{name} · {length_text(span[1] - span[0])}"
     if track == "music":
         return f"{model.name(track, row['id']).replace(' · ', ' ')} · {length_text(row['out'] - row['in'])}"
@@ -274,7 +276,7 @@ class EditTimeline(TimelineView):
             if s.id not in m.seq:
                 return
             clip = m.seq[s.id].clip
-            if clip.mute or (clip.speed != 1 and m.spec["fast_audio"] == "mute"):
+            if clip.mute or (clip.speed > 1 and m.spec["fast_audio"] == "mute"):
                 return
             data, gain, color = self.wave(m.media.get(clip.file)), clip.gain, self.WAVE
         if not data:

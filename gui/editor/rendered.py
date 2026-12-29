@@ -5,6 +5,7 @@ import json
 import os
 
 from core import clipspec as cs
+from core import style
 from core.edit_render import default_output
 from core.sidecar import sidecar_path
 
@@ -22,6 +23,8 @@ def signature(spec: dict) -> str:
     clean = cs.sanitize_edit(spec)[0]
     if clean["music"] == cs.default_edit()["music"]:           # the same as before there was music: older notes stay good
         del clean["music"]
+    if clean["style"] == cs.default_edit()["style"]:           # the same for Styles
+        del clean["style"]
     return hashlib.sha256(json.dumps(_plain({k: clean[k] for k in cs.EDITABLE if k in clean}), sort_keys=True).encode("utf-8")).hexdigest()[:20]
 
 
@@ -53,13 +56,19 @@ def note(video: str, spec: dict, output: str) -> None:
     path = _file(video)
     try:
         st = os.stat(output)
-        rows = {**_notes(video), _name(video, output): {"edit": signature(spec), "size": st.st_size, "mtime": st.st_mtime}}
+        rows = {**_notes(video), _name(video, output): {"edit": signature(spec), "size": st.st_size, "mtime": st.st_mtime, "style": spec.get("style")}}
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".tmp", "w", encoding="utf-8") as f:
             json.dump(rows, f, indent=2)
         os.replace(path + ".tmp", path)
     except OSError:
         pass
+
+
+def last_style(video: str, output: str) -> dict | None:
+    """The Style (core/style.py) `output` was made with; None = no render of this edit made it."""
+    row = _notes(video).get(_name(video, output))
+    return style.sanitize(row.get("style")) if isinstance(row, dict) and os.path.isfile(output) else None
 
 
 def ours(video: str, output: str) -> bool:

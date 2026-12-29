@@ -129,14 +129,16 @@ def duck_expr(spans: list[tuple[float, float]]) -> str:
     return piecewise("t", points, "1")
 
 
-def sound_graph(total: float, rate: int, original: bool, voice: bool, spans=(), music: str = "") -> str | None:
+def sound_graph(total: float, rate: int, original: bool, voice: bool, spans=(), music: str = "", fade: float = 0.0) -> str | None:
     """[0:a] original, [1:a] voice -> [out]; None = a video without any sound. `music`: the filters of the input after these two
-    ([2:a], or [1:a] without a voice); it brings its own volume, and there is always a limiter then."""
+    ([2:a], or [1:a] without a voice); it brings its own volume, and there is always a limiter then.
+    `fade`: seconds in which the original comes in at the start and goes out at the end; voice and music do not."""
     fmt = f"aformat=sample_fmts=fltp:sample_rates={rate}:channel_layouts=stereo"
     end = f"apad=whole_dur={total:.6f},atrim=end={total:.6f}[out]"
     parts, more = [], voice or bool(music)
     if original:
         duck = f",asetnsamples=n=128:p=0,volume=eval=frame:volume='{duck_expr(list(spans))}'" if spans else ""
+        duck += f",afade=t=in:d={fade:.6f},afade=t=out:st={total - fade:.6f}:d={fade:.6f}" if fade else ""
         parts.append(f"[0:a]aresample={rate}:async=1:first_pts=0,{fmt}{duck}" + ("[orig]" if more else f",{end}"))
     if voice:
         parts.append(f"[1:a]{fmt}" + ("[voice]" if original or music else f",{end}"))

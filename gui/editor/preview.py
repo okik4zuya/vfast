@@ -2,7 +2,8 @@
 from dataclasses import replace
 
 from core import clipspec as cs
-from core.clip_render import black_file, silence_file
+from core import style as st
+from core.clip_render import _full_range, black_file, silence_file
 from core.sequence import Media, Sequence, edl, joined, silence_needed
 
 ROTATE = {0: "", 90: "transpose=1", 180: "hflip,vflip", 270: "transpose=2"}
@@ -54,9 +55,15 @@ def fit(seq: Sequence) -> str:
     return ";".join(parts)
 
 
+def under(spec: dict, seq: Sequence) -> str:
+    """All that happens to the picture before the overlays: fit(), then the Styles."""
+    return ",".join(x for x in (fit(seq), st.player_colors(spec["style"], seq, _full_range(seq.media[cs.MAIN]))) if x)
+
+
 def speeds(spec: dict, seq: Sequence) -> dict:
     """For assets/mpv/vfast_clips.lua."""
     fps = float(seq.fps)
+    fade = st.fade_frames(spec["style"], seq.frames, seq.fps) / fps
     return {"segs": [[round(p.player, 6), round(p.player + p.length, 6), p.clip.speed, round(p.out / fps, 6),
                       *([p.clip.mute, p.clip.gain] if p.clip.gain else [True] if p.clip.mute else [])] for p in seq.items],
-            "length": round(seq.length, 6), "audio": spec["fast_audio"]}
+            "length": round(seq.length, 6), "audio": spec["fast_audio"], **({"fade": round(fade, 6)} if fade else {})}

@@ -6,6 +6,7 @@ import customtkinter as ctk
 
 from core import clipspec as cs
 from core import music as mu
+from core import style as st
 from core.clip_render import each_folder, each_outputs
 from core.edit_render import log_file
 from editor import rendered, theme, trouble
@@ -70,7 +71,7 @@ class RenderPage(Page):
         if clips is not None and job.state in ("idle", "stopped"):
             left_out += tuple(cs.cues_cut(m.spec, m.seq, m.home, clips))
         state = (job.state, job.stopping, m.writable, gone, m.total, left_out, files, clips and tuple(clips), len(m.selected_clips), len(m.seq.items),
-                 music, mu.has_songs(m.spec["music"]))
+                 music, mu.has_songs(m.spec["music"]), st.title(m.spec["style"]), m.own_styles, not job.running and self._style_is_new(clips))
         if state == self._shown:
             return
         self._shown = state
@@ -81,6 +82,21 @@ class RenderPage(Page):
         self.body = ctk.CTkFrame(self, fg_color="transparent")
         self.body.pack(fill="x")
         getattr(self, "_" + ("idle" if job.state == "stopped" else job.state))(left_out)
+
+    def _style_is_new(self, clips) -> bool:
+        """Another one than in the file that is there: then no picture of the last render can be used again."""
+        there = [self.ws.render_output()] if clips is None else self._outputs(clips, "full")
+        was = next(filter(None, (rendered.last_style(self.model.video, p) for p in there)), None)
+        return was is not None and not st.same_picture(was, self.model.spec["style"])
+
+    def _tell_style(self):
+        text, own, new = self._shown[-3:]
+        if text or own:
+            self._pair("Style", (text or "None") + (f"\n{own} clip{'s have their' if own > 1 else ' has its'} own" if own else ""))
+        if new:
+            n = len(self.model.seq.items)
+            WarningBox(self.body, f"The Style is new: {f'all {n} clips are' if n > 1 else 'the whole video is'} rendered again. This takes longer than "
+                                  "usual.").pack(fill="x", pady=6)
 
     def _pair(self, name: str, text: str):
         r = self.row(name, self.body)
@@ -161,6 +177,7 @@ class RenderPage(Page):
             return
         was, now = theme.clock(m.source.duration), theme.clock(m.total)
         self._pair("Length", now if was == now else f"{was}  →  {now}")
+        self._tell_style()
         theme.label(self.row("File name", self.body), ".mp4", muted=True).pack(side="right")
         name = self.field(self.body, self._name_text, self._rename, WRAP, live=True)
         name.pack(fill="x", pady=(0, 4))
@@ -196,6 +213,7 @@ class RenderPage(Page):
         names = [os.path.basename(p) for p in self._outputs(clips, "full")]
         self._pair("Files" if n > 1 else "File", names[0] if n == 1 else f"{names[0]}\n{'…' if n > 2 else 'and'} {names[-1]}")
         self._pair("Folder", os.path.basename(each_folder(m.video)))
+        self._tell_style()
         if mu.has_songs(m.spec["music"]):
             box = theme.tick(self.body, "With the music under each clip", lambda on: self._pick(each_music=on))
             box.select() if self.ws.each_music else box.deselect()

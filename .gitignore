@@ -20,6 +20,9 @@ bin/ffmpeg.exe
 bin/ffplay.exe
 bin/ffprobe.exe
 bin/mpv.exe
+# yt-dlp_win.zip unpacked, and Deno (vfast Downloader)
+bin/yt-dlp/
+bin/deno.exe
 
 # OS / editor cruft
 Thumbs.db

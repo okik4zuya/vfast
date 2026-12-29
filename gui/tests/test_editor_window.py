@@ -487,7 +487,7 @@ class Editing(WindowBase):
         self.ws.split()                                                    # the middle one is selected
         loaded = len(self.shown)
         self.assertNotIn("sped-up", "" if not self.ws.page.quiet.winfo_manager() else "sped-up")
-        self.assertEqual(self.ws.page.speed.cget("values"), ["2x", "3x", "4x", "6x", "8x"])
+        self.assertEqual(self.ws.page.speed.cget("values"), ["0.5x", "2x", "3x", "4x", "6x", "8x"])
         self.ws.page.speed._command("8x")
         self.assertEqual([c[3] for c in self.clips()], [1, 8, 1])
         self.ws.page.speed._command("3x")
@@ -507,7 +507,7 @@ class Editing(WindowBase):
         self.assertAlmostEqual(self.ws.t, 10 + 24 / 2.5, delta=0.05)       # still the same picture
         self.type(self.ws.page.fields[2], "50")
         self.assertEqual(self.clips()[1][3], 2.5)
-        self.assertIn("1 to 8", self.said())
+        self.assertIn("0.5 to 8", self.said())
         self.ws.page.sound._command("Keep")
         self.pump(0.2)
         self.assertEqual(self.speeds[-1]["audio"], "keep")

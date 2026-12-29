@@ -7,6 +7,7 @@ from core.clipspec import MAIN, SPEED_MAX, SPEED_MIN
 from core.cut import parse_time
 from editor import theme
 from editor.inspector.base import WRAP, BlockPage, Page
+from editor.inspector.style import OwnStyle
 
 
 def sound_row(page: Page, ids, name: str = "Sound"):
@@ -38,8 +39,11 @@ def show_gain(row, sound, on: bool):
         row.pack_forget()
 
 
+SPEEDS = ["0.5x", "2x", "3x", "4x", "6x", "8x"]      # 1x: the chosen one once more, key 1, or typed in the field
+
+
 class ClipPage(BlockPage):
-    SPEEDS = ["2x", "3x", "4x", "6x", "8x"]          # 1x: key 1, or typed in the field
+    SPEEDS = SPEEDS
 
     @property
     def clip(self):
@@ -55,17 +59,23 @@ class ClipPage(BlockPage):
         self.length = self.value("Length")
         r = self.row("Speed")
         self.field(r, lambda: f"{self.data.get('speed', 1):g}", self._set_speed, 54).pack(side="right")
-        self.speed = theme.choice(self, self.SPEEDS, lambda v: self._set_speed(v))
+        self.speed = theme.choice(self, self.SPEEDS, lambda v: self._set_speed(v), lambda: self._set_speed("1"))
         self.speed.pack(fill="x", pady=(2, 0))
+        self.slow = theme.label(self, muted=True, wrap=WRAP)
         self.mute = sound_row(self, lambda: [self.row_id])
         self.gain = gain_row(self, lambda: [self.row_id])
         self.quiet = theme.label(self, "Sound of all sped-up clips", muted=True)
         self.sound = theme.choice(self, ["Mute", "Keep"], lambda v: self.model.change(fast_audio=v.lower()))
+        self.own = OwnStyle(self, lambda: [self.row_id], "Style of this clip")
+        self.own.pack(fill="x")
         self.start = theme.button(self, "Copy to start", self.ws.copy_to_start, "soft")
         self.start.pack(fill="x", pady=(14, 0))
         self.low = self.row()
         theme.button(self.low, "Split here", self.ws.split, "soft").pack(side="left")
         theme.button(self.low, "Delete clip", self.ws.delete_selected, "danger").pack(side="right")
+
+    def squeeze(self):
+        self.own.squeeze()
 
     def show(self, clip_id: str):
         self.commit()
@@ -105,13 +115,19 @@ class ClipPage(BlockPage):
         now = f"{c.speed:g}x"
         self.speed.set(now if now in self.SPEEDS else "")
         self.sound.set(m.spec["fast_audio"].capitalize())
-        for w in (self.quiet, self.sound):
+        for w in (self.quiet, self.sound, self.slow):
             w.pack_forget()
         self.mute.set(sound_of(m, [self.row_id]))
         show_gain(self.gain, self.mute, not c.mute)
-        if c.speed != 1 and not c.mute:
-            self.quiet.pack(fill="x", pady=(10, 2), before=self.start)
-            self.sound.pack(fill="x", before=self.start)
+        if c.speed > 1 and not c.mute:
+            self.quiet.pack(fill="x", pady=(10, 2), before=self.own)
+            self.sound.pack(fill="x", before=self.own)
+        elif c.speed < 1:
+            fps = float(m.media[c.file].fps)
+            self.slow.configure(text="Slow, with its sound." + (
+                f" This file has {fps:.4g} pictures a second: movement can look jerky." if fps * c.speed < 0.9 * float(m.seq.fps) else ""))
+            self.slow.pack(fill="x", pady=(4, 0), after=self.speed)
+        self.own.sync()
         self.low.pack_configure(pady=(6, 0))
 
 
@@ -120,15 +136,30 @@ class ClipsPage(Page):
 
     def build(self):
         self.length = self.value("Length together")
+        self.row("Speed")
+        self.speed = theme.choice(self, SPEEDS, lambda v: self._set_speed(float(v[:-1])), lambda: self._set_speed(1.0))
+        self.speed.pack(fill="x", pady=(2, 4))
         self.mute = sound_row(self, lambda: self.model.selected_clips)
         self.gain = gain_row(self, lambda: self.model.selected_clips)
+        self.own = OwnStyle(self, lambda: self.model.selected_clips, "Style of these clips")
+        self.own.pack(fill="x")
         self.text("Drag one of them to move them all. Shift+click adds a clip or takes it out.")
         theme.button(self, "Copy to start", self.ws.copy_to_start, "soft").pack(fill="x", pady=(10, 0))
         theme.button(self, "Delete clips", self.ws.delete_selected, "danger").pack(anchor="w", pady=(6, 0))
 
+    def _set_speed(self, speed: float):
+        self.model.set_speed(self.model.selected_clips, speed)
+
+    def squeeze(self):
+        self.own.squeeze()
+
     def sync(self):
         super().sync()
         m, ids = self.model, self.model.selected_clips
+        speeds = {m.seq[i].clip.speed for i in ids}
+        now = f"{speeds.pop():g}x" if len(speeds) == 1 else ""
+        self.speed.set(now if now in SPEEDS else "")
+        self.own.sync()
         self.title.configure(text=f"{len(ids)} clips")
         self.mute.set(sound_of(m, ids))
         show_gain(self.gain, self.mute, sound_of(m, ids) != "Mute")

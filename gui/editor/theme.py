@@ -1,5 +1,6 @@
 """Look of vfast Editor (from the agreed mockup, memory `vfast-editor.md` > Style) and the few widgets every page uses."""
 import tkinter as tk
+from tkinter import font as tkfont
 
 import customtkinter as ctk
 from PIL import Image, ImageDraw
@@ -47,11 +48,21 @@ def entry(parent, width: int = 110, **kw):
                         border_width=1, text_color=TEXT, font=font(12), **kw)
 
 
-def choice(parent, values: list[str], command):
-    """A row of buttons of which one is chosen."""
-    return ctk.CTkSegmentedButton(parent, values=values, command=command, height=28, corner_radius=6, fg_color=LINE,
+def choice(parent, values: list[str], command, again=None):
+    """A row of buttons of which one is chosen. again(): the chosen one was pressed once more."""
+    row = ctk.CTkSegmentedButton(parent, values=values, command=command, height=28, corner_radius=6, fg_color=LINE,
                                   selected_color=RAISED, selected_hover_color=RAISED, unselected_color=LINE,
                                   unselected_hover_color=HOVER, text_color=TEXT, font=font(12))
+    if again is not None:
+        for name, b in row._buttons_dict.items():
+            b.configure(command=lambda n=name: again() if row.get() == n else row.set(n, from_button_callback=True))
+    return row
+
+
+def text_width(widget, text: str, size: int = 12, bold: bool = False) -> int:
+    """Pixels on the screen."""
+    k = widget._get_widget_scaling()
+    return tkfont.Font(root=widget, family="Segoe UI", size=-round(size * k), weight="bold" if bold else "normal").measure(text)
 
 
 def tick(parent, text: str, command):
