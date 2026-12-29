@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T1
   created: 2026-12-24 08:29
-  updated: 2026-12-24 10:36
+  updated: 2026-12-29 04:46
 ---
 
 # vfast Editor - merge, split into files, mute, add audio
@@ -19,7 +19,7 @@ Status: **M2, M3, M4, M8 built 2026-12-24, tried and committed by the user (cd6e
 - M3. **Split into files:** Render page gets "One video / Each clip as a file" -> `name_01.mp4`, `name_02.mp4`; with clips selected, only those.
 - M4. **Remove audio:** Sound On / Mute on the clip page, "Mute all clips" on Project. The voice is still heard.
 - M5. **Add audio (later, with the voice phase):** button "Audio..." beside "Video...". A narration file becomes a take of a cue, built together with [[vfast-editor-voice-edit]] (so it gets trim, split, speed).
-- M6. **Background music** (own track, volume, fade, quieter under the voice) comes after 0.1.0, unless the user says it is a main need (asked, not answered).
+- M6. **Background music** (own track, volume, fade, quieter under the voice) comes after 0.1.0, unless the user says it is a main need (asked, not answered). **2026-12-29: it is a main need; plan in [[vfast-editor-music]].**
 - M8. **One frame back / on with `,` and `.`** (user, 2026-12-24), can be held down, not while typing; also outside zen mode, so built in the small phase. Why: the user finds a split point by
   pressing Space twice quickly; the smallest step now is 1 s. A step is one frame of the project on final time, also across clip borders. Add to the F1 list.
 
@@ -50,6 +50,7 @@ Phase numbers are not given yet.
   an unmuted clip) and the preview (`vfast_clips.lua` mutes sped-up clips already). Everything muted and no cue: decide between no audio track and a silent one.
 
 ## Change log
+- 2026-12-29 04:46: M6 now has its own plan, [[vfast-editor-music]].
 - 2026-12-24 10:36: Zen mode in the order marked as built.
 - 2026-12-24 09:43: Tried and committed by the user (cd6e324).
 - 2026-12-24 09:27: Small phase built: M2, M3, M4, M8.

@@ -1,9 +1,11 @@
 -- vfast_clips.lua - the player of vfast Editor: speed per clip, and the clock of the finished video.
 --
 -- mpv plays the clips one after another at 1x (an EDL). Python (editor/clip_embed.py) sends ONE message:
---   script-message vfast-state '{"rev":N,"segs":[[start,end,speed,final start,mute],...],"length":T,"audio":"mute"|"keep"}'
+--   script-message vfast-state '{"rev":N,"segs":[[start,end,speed,final start,mute,gain],...],"length":T,"audio":"mute"|"keep"}'
 -- start / end are player seconds, "final start" is where the clip begins in the finished video, "length" how long that is.
--- "mute" is only there (true) for a clip without its own sound.
+-- "mute" is only there (true) for a clip without its own sound, "gain" (dB) only for a clip that is louder or quieter: that is mpv's
+-- "volume-gain", which nobody else uses, so the user's own volume stays as it is.
+-- user-data/vfast/muting is true while the sound is off because of a clip, and not because of the user (editor/music_player.py asks).
 -- While a clip with a speed plays, the player runs at that speed (without sound unless audio is "keep"); the user's own
 -- speed and mute come back after it. Sound is prepared ahead at the fast speed, and runs seconds ahead when the picture cannot
 -- keep up (8x under a blur: 10 s). mpv would then rush the picture after it, so where the speed goes down the player seeks:
@@ -14,6 +16,7 @@ local utils = require 'mp.utils'
 local EPS = 0.001
 local st = { segs = {}, length = 0, audio = "mute" }
 local applied, user_speed, user_mute = nil, nil, nil   -- the speed we set and what to restore; nil = we changed nothing
+local gained = 0
 local shown = nil
 local fresh = true      -- after a seek or a new row: sound and picture are together already
 local landed = nil      -- the clip start we went back to; the frame there may lie a few ms before it
@@ -42,12 +45,21 @@ local function own_sound()
   if user_mute ~= nil then
     mp.set_property_bool("mute", user_mute)
     user_mute = nil
+    pcall(mp.set_property_native, "user-data/vfast/muting", false)
+  end
+end
+
+local function gain(db)
+  if db ~= gained then
+    gained = db
+    mp.set_property_number("volume-gain", db)
   end
 end
 
 local function restore()
   own_speed()
   own_sound()
+  gain(0)
 end
 
 local function silent(seg)
@@ -107,10 +119,12 @@ local function on_pos(_, t, edited)
     applied = seg[3]
     mp.set_property_number("speed", applied)
   end
+  gain(tonumber(seg[6]) or 0)
   if not silent(seg) then
     own_sound()
   elseif user_mute == nil and not mp.get_property_bool("mute", false) then
     user_mute = false
+    pcall(mp.set_property_native, "user-data/vfast/muting", true)
     mp.set_property_bool("mute", true)
   end
   local seeking = mp.get_property_bool("seeking", false)

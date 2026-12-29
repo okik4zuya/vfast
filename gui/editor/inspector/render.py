@@ -5,6 +5,7 @@ import re
 import customtkinter as ctk
 
 from core import clipspec as cs
+from core import music as mu
 from core.clip_render import each_folder, each_outputs
 from core.edit_render import log_file
 from editor import rendered, theme, trouble
@@ -45,20 +46,31 @@ class RenderPage(Page):
             setattr(self.ws, k, v)
         self.sync()
 
+    def _gone(self, music: bool) -> str:
+        """A file without which nothing can be rendered. A song that is not heard is not needed."""
+        m = self.model
+        heard = {p.file for p in m.playlist.parts} if music else ()
+        songs = [w.message for w in m.warnings if w.kind == "song_missing" and w.value in heard]
+        return next((w.message for w in m.warnings if w.kind == "file_missing"), "") or (
+            f"{songs[0]}{f' {len(songs) - 1} more too.' if len(songs) > 1 else ''} Click it on the Music track to choose the file again or to "
+            f"delete it{', or render without the music' if self.ws.each and len(m.seq.items) > 1 else ''}." if songs else "")
+
     def sync(self):
         m, job = self.model, self.ws.job
         left_out = tuple(w.message for w in m.warnings if w.kind in ("incomplete", "overlay_hidden", "cue_lost", "cue_hidden", "audio_missing", "audio_stale"))
-        gone = next((w.message for w in m.warnings if w.kind == "file_missing"), "")
         left_out += tuple(f"{name} has no voice yet." for name in m.silent_cues())
         if job.running and self._shown and self._shown[:2] == (job.state, job.stopping):
             self._progress()
             return
         clips = self.clips if job.state in ("idle", "stopped") else job.clips
+        music = clips is None or (self.ws.each_music if job.state in ("idle", "stopped") else job.music)
+        gone, shows = self._gone(music), m.spec if music else rendered.without_music(m.spec)
         files = () if job.running else self._states() if clips is None else \
-            tuple(tuple(rendered.states(m.video, m.spec, self._outputs(clips, q))) for q in ("full", "draft"))
+            tuple(tuple(rendered.states(m.video, shows, self._outputs(clips, q))) for q in ("full", "draft"))
         if clips is not None and job.state in ("idle", "stopped"):
             left_out += tuple(cs.cues_cut(m.spec, m.seq, m.home, clips))
-        state = (job.state, job.stopping, m.writable, gone, m.total, left_out, files, clips and tuple(clips), len(m.selected_clips), len(m.seq.items))
+        state = (job.state, job.stopping, m.writable, gone, m.total, left_out, files, clips and tuple(clips), len(m.selected_clips), len(m.seq.items),
+                 music, mu.has_songs(m.spec["music"]))
         if state == self._shown:
             return
         self._shown = state
@@ -184,6 +196,10 @@ class RenderPage(Page):
         names = [os.path.basename(p) for p in self._outputs(clips, "full")]
         self._pair("Files" if n > 1 else "File", names[0] if n == 1 else f"{names[0]}\n{'…' if n > 2 else 'and'} {names[-1]}")
         self._pair("Folder", os.path.basename(each_folder(m.video)))
+        if mu.has_songs(m.spec["music"]):
+            box = theme.tick(self.body, "With the music under each clip", lambda on: self._pick(each_music=on))
+            box.select() if self.ws.each_music else box.deselect()
+            box.pack(fill="x", pady=(6, 2))
         if not self._can_start(left_out):
             return
         full, draft = ([s for s in states if s != "none"] for states in self._shown[6])

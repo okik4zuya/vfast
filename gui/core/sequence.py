@@ -65,6 +65,7 @@ class Clip:
     end: float                   # "out"
     speed: float = 1.0
     mute: bool = False           # its own sound is not heard
+    gain: float = 0.0            # dB of its own sound
 
 
 @dataclass(frozen=True)

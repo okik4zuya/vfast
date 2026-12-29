@@ -9,22 +9,25 @@ import os
 import shutil
 import time
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from core import clipedit as ce
 from core import clipspec as cs
 from core import editmerge
 from core import editspec as v1
+from core import music as mu
+from core import musicedit as me
 from core import vo_record as vr
 from core import voiceover as vo
 from core.clip_render import load_media, probe_media
-from core.edit_render import RenderError
+from core.edit_render import RenderError, cue_spans
 from core.sequence import Media, Sequence
 from core.sidecar import fingerprint, read_file, sidecar_path, write_sidecar
 from editor import geometry
 from editor.undo import History
 
-TRACKS = ("clips", "overlay", "voice")
+TRACKS = ("clips", "overlay", "voice", "music")      # EditModel.tracks: those that are shown
+ROWS = ("clips", "music")                              # one after another without holes: moved, trimmed, split and copied the same way
 NEW_LENGTH = 5.0          # s of a new block
 DEFAULTS = {"text": {"text": "Text", "color": "white", "bg": "black@0.6"},
             "blur": {"strength": 20}, "image": {}}
@@ -49,6 +52,29 @@ def open_media(path: str) -> dict[str, Media]:
     main, saved = probe_media(path), sidecar_path(path, cs.EDIT)
     spec = read_file(saved, cs.EDIT)[0] if os.path.isfile(saved) else None
     return load_media(path, spec, main) if spec else {cs.MAIN: main}
+
+
+@dataclass(frozen=True)
+class SongFile:
+    """What editor/waves.py wants to know of a file."""
+    path: str
+    missing: bool = False
+    has_audio: bool = True
+
+
+@dataclass(frozen=True)
+class Strip:
+    """A clip or a song as the timeline draws and trims it: `start`..`end` of its file at final seconds a..b (a song may go on behind
+    the end of the video)."""
+    id: str
+    file: str
+    start: float
+    end: float
+    a: float
+    b: float
+    speed: float = 1.0
+    crossed: bool = False      # a song that begins while the one before it is still heard
+    again: bool = False        # a song played once more (repeat): only shown
 
 
 def _s(n: int, what: str) -> str:
@@ -80,10 +106,14 @@ class EditModel:
         self._stamps: dict[str, dict] = {}    # file id -> fingerprint of the file as it is now
         self.source: Media | None = None      # the opened video
         self.selected: tuple[str, str] | None = None
-        self._more: set[str] = set()          # Shift+click: clips that are selected besides that one
-        self._clipping: tuple[ce.Clipping, dict[str, Media]] | None = None      # Ctrl+C
+        self._more: set[str] = set()          # Shift+click: clips (or songs) that are selected besides that one
+        self.bunch: tuple[tuple[str, str], ...] = ()      # several blocks that are not all clips or all songs; `selected` is None then
+        self._clipping: tuple[ce.Clipping, dict[str, Media]] | me.Clipping | None = None      # Ctrl+C
         self.writable = True
         self.seq = Sequence([], 30)
+        self.playlist = mu.Playlist(mu.default_music(), 0)
+        self.envelope: list[tuple[float, float]] = [(0.0, 0.0)]      # dB of the music over final time (core/music.py)
+        self.song_state: dict[str, str] = {}  # song file id -> "missing" | "changed"
         self.warnings: list[v1.Warn] = []
         self._names: dict[tuple[str, str], str] = {}
         self.home = ""
@@ -106,6 +136,12 @@ class EditModel:
         return self.seq.length
 
     @property
+    def reach(self) -> float:
+        """Where the timeline ends: with the video, or with the last song when that is later."""
+        over = self.playlist.over
+        return self.total + (over if over > 0.05 else 0.0)
+
+    @property
     def frame(self) -> float:
         return 1 / float(self.seq.fps)
 
@@ -120,6 +156,7 @@ class EditModel:
         self._disk, self._bad = (cs.stamp(saved), copy.deepcopy(self.spec)), None
         self.notices = self._read_problems(saved, there)
         self.source, self.home, self.selected, self._more = src, cs.voice_home(src.path), None, set()
+        self.bunch = ()
         self.writable = can_write(os.path.dirname(os.path.abspath(src.path)))
         fp = fingerprint(src.path, src.duration, src.width, src.height)
         if fp:
@@ -166,7 +203,7 @@ class EditModel:
     def close(self) -> None:
         self._flush()
         self.session.switch_video(None)
-        self.source, self.selected, self._more = None, None, set()
+        self.source, self.selected, self._more, self.bunch = None, None, set(), ()
 
     # ---- the file changed under us --------------------------------------------------------------------------
     @property
@@ -229,23 +266,40 @@ class EditModel:
     def _derive(self) -> None:
         if self.source is None:
             self.seq, self.warnings, self._names = Sequence([], 30), [], {}
+            self._place_music()
         else:
             self._know_files()
             self.seq = cs.sequence_of(self.spec, self.media)
             self._names = cs.names(self.spec, self.seq)
+            self._place_music()
             now = {k: v for k, v in {**self._stamps, cs.MAIN: self.session.current}.items() if v}
             self.warnings = cs.warnings_of(self.spec, self.seq, self.home, now)
         self.warnings += [v1.Warn("leftover", "voice", cid, f"A recording of {self.name('voice', cid)} was interrupted.",
                                   "Recover", (tid, raw)) for cid, tid, raw in self.leftovers if self.row("voice", cid)]
         self.rate = vo.get_rate(*vo.rate_key(self.spec["voice"]))
-        more = {i for i in self._more if i in self.seq}
+        if any(self.row(*key) is None for key in self.bunch):
+            self.pick(self.bunch)
+        track = self.selected[0] if self.selected else "clips"
+        left = [i for i in self.ids(track) if i in self._more] if track in ROWS else []
         gone = self.selected and self.row(*self.selected) is None
-        if gone or more != self._more:
-            left = next((p.clip.id for p in self.seq.items if p.clip.id in more), None)
-            self._more = more
+        if gone or set(left) != self._more:
+            self._more = set(left)
             if gone:
-                self.selected = ("clips", left) if left else None
+                self.selected = (track, left[0]) if left else None
             self.on_select()
+
+    def _place_music(self) -> None:
+        """Where the songs stand and how loud they are. An edit without music costs nothing here."""
+        music = self.spec["music"] if self.source else None
+        there = mu.has_songs(music) and self.seq.items
+        self.playlist = mu.Playlist(music if there else mu.default_music(), self.seq.length)
+        self.envelope, self.song_state = [(0.0, 0.0)], {}
+        if there:
+            plan = vo.mix_plan(cs.voice_out(self.spec, self.seq), self.home, self.seq.length)
+            self.envelope = mu.envelope(music, cue_spans(plan.placements, self.seq.length))
+            self.song_state = cs.song_state(self.video, music)
+            for r in me.songs(music):
+                self._names["music", r["id"]] = self.playlist.files[r["file"]]["title"]
 
     # ---- changing ---------------------------------------------------------------------------------------
     def change(self, tag: str = "", **changes) -> None:
@@ -304,6 +358,8 @@ class EditModel:
     def rows(self, track: str) -> list[dict]:
         if track == "clips":
             return cs.clip_rows(self.spec, self.source) if self.source else []
+        if track == "music":                      # silence is not a block: it belongs to the song behind it
+            return me.songs(self.spec["music"])
         return self.spec["voice"]["cues"] if track == "voice" else self.spec[track]
 
     def row(self, track: str, row_id: str) -> dict | None:
@@ -314,29 +370,72 @@ class EditModel:
 
     def select(self, track: str | None, row_id: str = "") -> None:
         new = (track, row_id) if track and self.row(track, row_id) else None
-        if new != self.selected or self._more:
-            self.selected, self._more = new, set()
+        if new != self.selected or self._more or self.bunch:
+            self.selected, self._more, self.bunch = new, set(), ()
             self.on_select()
 
     @property
-    def selected_clips(self) -> list[str]:
-        """In the order of the track."""
-        if not self.selected or self.selected[0] != "clips":
-            return []
-        ids = {self.selected[1], *self._more}
-        return [p.clip.id for p in self.seq.items if p.clip.id in ids]
+    def tracks(self) -> tuple[str, ...]:
+        """Music only while there is some."""
+        return TRACKS if mu.has_songs(self.spec["music"]) else TRACKS[:-1]
 
-    def select_clips(self, ids: list[str]) -> None:
-        ids = [i for i in ids if i in self.seq]
-        new, more = ("clips", ids[0]) if ids else None, set(ids[1:])
-        if (new, more) != (self.selected, self._more):
-            self.selected, self._more = new, more
+    def ids(self, track: str) -> list[str]:
+        """In the order of the track."""
+        return self.all_clips if track == "clips" else [r["id"] for r in self.rows(track)]
+
+    def selected_on(self, track: str) -> list[str]:
+        """All that is selected on a track, in its order."""
+        if not self.selected or self.selected[0] != track:
+            return []
+        chosen = {self.selected[1], *self._more}
+        return [i for i in self.ids(track) if i in chosen]
+
+    @property
+    def selected_clips(self) -> list[str]:
+        return self.selected_on("clips")
+
+    @property
+    def selected_songs(self) -> list[str]:
+        return self.selected_on("music")
+
+    def select_all(self, track: str, ids: list[str]) -> None:
+        """Several blocks of one track; the first is the one whose page would be shown."""
+        there = set(self.ids(track))
+        ids = [i for i in ids if i in there]
+        new, more = (track, ids[0]) if ids else None, set(ids[1:])
+        if (new, more, ()) != (self.selected, self._more, self.bunch):
+            self.selected, self._more, self.bunch = new, more, ()
             self.on_select()
 
-    def toggle_clip(self, clip_id: str) -> None:
+    def select_clips(self, ids: list[str]) -> None:
+        self.select_all("clips", ids)
+
+    def toggle(self, track: str, row_id: str) -> None:
         """Shift+click: one more, or one less."""
-        ids = self.selected_clips
-        self.select_clips([i for i in ids if i != clip_id] if clip_id in ids else [*ids, clip_id])
+        key, keys = (track, row_id), self.chosen
+        self.pick([k for k in keys if k != key] if key in keys else [*keys, key])
+
+    @property
+    def chosen(self) -> list[tuple[str, str]]:
+        """All that is selected, on whatever track."""
+        return list(self.bunch) or ([(self.selected[0], i) for i in self.selected_on(self.selected[0])] if self.selected else [])
+
+    def pick(self, keys) -> None:
+        """Selects these blocks, of any tracks. One block, several clips and several songs are selected as always."""
+        keys = [k for k in dict.fromkeys(keys) if self.row(*k) is not None]
+        tracks = {t for t, _ in keys}
+        if len(keys) < 2:
+            self.select(*(keys[0] if keys else (None,)))
+        elif len(tracks) == 1 and tracks <= set(ROWS):
+            self.select_all(keys[0][0], [i for _, i in keys])
+        else:
+            keys = tuple((t, i) for t in TRACKS for i in self.ids(t) if (t, i) in set(keys))
+            if keys != self.bunch:
+                self.selected, self._more, self.bunch = None, set(), keys
+                self.on_select()
+
+    def toggle_clip(self, clip_id: str) -> None:
+        self.toggle("clips", clip_id)
 
     @property
     def current(self) -> dict | None:
@@ -388,6 +487,9 @@ class EditModel:
 
     def delete(self, track: str, row_id: str) -> str:
         """Files stay on disk (undo brings the block back with its takes). -> what else happened, to be told."""
+        if track == "music":
+            self.delete_songs([row_id])
+            return ""
         if track != "clips":
             self._put(track, [r for r in self.rows(track) if r["id"] != row_id])
             return ""
@@ -396,6 +498,23 @@ class EditModel:
     def delete_clips(self, ids: list[str]) -> str:
         res = ce.delete(self.spec, self.seq, ids)
         self._take(res)
+        return self._went(res, ids)
+
+    def delete_bunch(self) -> str:
+        """All that is selected, in one step. What a deleted clip takes along is counted without the blocks that were chosen themselves."""
+        of = {t: [i for track, i in self.bunch if track == t] for t in TRACKS}
+        spec = copy.deepcopy(self.spec)
+        spec["overlay"] = [r for r in spec["overlay"] if r["id"] not in of["overlay"]]
+        spec["voice"]["cues"] = [r for r in spec["voice"]["cues"] if r["id"] not in of["voice"]]
+        if of["music"]:
+            spec = me.delete(spec, me.with_silence(spec["music"], of["music"])).spec
+        res = ce.delete(spec, self.seq, of["clips"])
+        n = len(self.bunch)
+        self._take(ce.Change(res.spec, changed=n > 0))
+        return self._went(res, of["clips"]) if res.changed and (res.cues or res.overlays) else f"{n} blocks deleted. Ctrl+Z brings them back."
+
+    @staticmethod
+    def _went(res: ce.Change, ids: list[str]) -> str:
         said = ([f"{_s(res.overlays, 'overlay')} went with the clip{'s' if len(ids) > 1 else ''}"] if res.overlays else []) + \
             ([f"{_s(res.cues, 'cue')} lost {'its' if res.cues == 1 else 'their'} place"] if res.cues else [])
         return ", ".join(said) + ". Ctrl+Z brings it back." if said else ""
@@ -404,6 +523,8 @@ class EditModel:
         """Where a block is seen. An overlay can have a gap (a clip under it was pulled longer)."""
         if track == "clips":
             return [self.seq.seconds(self.seq[row_id])] if row_id in self.seq else []
+        if track == "music":                      # the first time it is played, also behind the end of the video
+            return [p.seconds for p in self.playlist.laid if p.id == row_id][:1]
         if track == "voice":
             cue = self.row(track, row_id)
             if cue is None:
@@ -434,6 +555,11 @@ class EditModel:
             if not a + 1e-6 < t < b - 1e-6:
                 return False
             return self.trim(row_id, "in" if is_start else "out", clip.start + (t - a) * clip.speed)
+        if track == "music":
+            part = self.playlist.part(row_id)
+            if part is None or not part.start < t * mu.RATE < part.end:
+                return False
+            return self.trim_song(row_id, "in" if is_start else "out", part.at / mu.RATE + t - part.seconds[0]) or True
         if track == "voice":
             return is_start and t < self.total and (self.set_span(track, row_id, t) or True)
         span = self.span(track, row_id) or (0.0, self.total)
@@ -478,14 +604,19 @@ class EditModel:
         return self._take(ce.move(self.spec, self.seq, ids, index))
 
     def nudge(self, step: int) -> bool:
-        """The selected clips change places with their neighbour (Alt+Left / Right). False = there is none."""
-        at = [self.seq.index(i) for i in self.selected_clips]
-        if not at or (step < 0 and at[0] == 0) or (step > 0 and at[-1] == len(self.seq.items) - 1):
+        """The selected clips (or songs) change places with their neighbour (Alt+Left / Right). False = there is none."""
+        track = "music" if self.selected_songs else "clips"
+        row, ids = self.ids(track), self.selected_on(track)
+        at = [row.index(i) for i in ids]
+        if not at or (step < 0 and at[0] == 0) or (step > 0 and at[-1] == len(row) - 1):
             return False
-        return self.move_clips(self.selected_clips, at[0] - 1 if step < 0 else at[-1] + 2)
+        return self.move(track, ids, at[0] - 1 if step < 0 else at[-1] + 2)
 
     def copy_clips(self) -> int:
-        """Ctrl+C: kept as they are now. -> how many"""
+        """Ctrl+C: kept as they are now, clips or songs. -> how many"""
+        if self.selected_songs:
+            self._clipping = me.take(self.spec, self.selected_songs)
+            return len(self.selected_songs)
         ids = self.selected_clips
         if ids:
             what = ce.take(self.spec, self.seq, ids)
@@ -497,14 +628,31 @@ class EditModel:
         return self._clipping is not None
 
     def paste(self, t: float) -> ce.Change:
-        """Ctrl+V at final second t; the new clips are selected."""
+        """Ctrl+V at final second t; the new clips are selected. Songs: at the border nearest to t inside the song that is there (a song is
+        not cut by it; Split first does that)."""
+        if isinstance(self._clipping, me.Clipping):
+            res = me.paste(self.spec, self._clipping, self._song_border(t))
+            if self._take(res):
+                self.select_all("music", res.ids)
+            return res
         res = self._paste(*self._clipping, t)
         if res.changed:
             self.select_clips(res.ids)
         return res
 
+    def speech_into(self, ids: list[str]) -> int:
+        """How many cues are heard in these clips but start in an earlier one: they do not belong to them."""
+        spans = [self.seq.seconds(self.seq[i]) for i in ids if i in self.seq]
+        n = 0
+        for c in self.rows("voice"):
+            t = cs.cue_start(c, self.seq)
+            if t is not None and c["on"] not in ids and self.cue_state(c["id"]) == "ok":
+                end = self.span("voice", c["id"])[1]
+                n += any(t < a and end > a + 0.05 for a, _ in spans)
+        return n
+
     def copy_to_start(self) -> ce.Change:
-        """The selection stays: the next highlight is looked for where this one was."""
+        """With their overlays and cues. The selection stays: the next highlight is looked for where this one was."""
         what = ce.take(self.spec, self.seq, self.selected_clips)
         return self._paste(what, self.media, None)
 
@@ -529,6 +677,157 @@ class EditModel:
     def _know(self, file_id: str, m: Media) -> None:
         self.media[file_id] = m
         self._stamps.pop(file_id, None)
+
+    # ---- songs ------------------------------------------------------------------------------------------------------
+    def strips(self, track: str) -> list[Strip]:
+        """The clips, or the songs, one after another, also those behind the end of the video. A song ends here where the next one begins,
+        though it is still heard during the crossfade."""
+        if track == "clips":
+            out = []
+            for p in self.seq.items:
+                out.append(Strip(p.clip.id, p.clip.file, p.clip.start, p.clip.end, *self.seq.seconds(p), p.clip.speed))
+            return out
+        out, parts, r = [], self.playlist.laid, mu.RATE
+        for k, p in enumerate(parts):
+            if p.file:
+                after = parts[k + 1].start if k + 1 < len(parts) else p.end
+                end = min(p.end, self.playlist.total) if p.round else p.end
+                out.append(Strip(p.id, p.file, p.at / r, (p.at + end - p.start) / r, p.start / r, min(end, max(after, p.start + 1)) / r,
+                                 crossed=k > 0 and bool(parts[k - 1].file) and parts[k - 1].end > p.start, again=p.round > 0))
+        return out
+
+    @property
+    def unheard_songs(self) -> list[str]:
+        """Ids of the songs that would start behind the end of the video."""
+        there = {p.id for p in self.playlist.parts}
+        return [i for i in self.ids("music") if i not in there]
+
+    def song_file(self, file_id: str) -> SongFile | None:
+        row = self.playlist.files.get(file_id)
+        return SongFile(cs.real_path(self.video, row), self.song_state.get(file_id) == "missing") if row else None
+
+    @property
+    def song_files(self) -> list[SongFile]:
+        used = {r["file"] for r in self.rows("music")} if self.source else set()
+        return [self.song_file(i) for i in self.playlist.files if i in used]
+
+    def add_songs(self, songs: list[dict]) -> ce.Change:
+        """Behind the others: as many as were read by core.music_render.probe_song. The first ones come in low, under the sound of the
+        clips, unless there is none: nothing the user has is switched off by an import."""
+        first = not mu.has_songs(self.spec["music"])
+        res = me.add(self.spec, self.video, songs)
+        if res.changed and first and not all(p.clip.mute for p in self.seq.items):
+            res = replace(res, spec=me.set_mode(res.spec, self.seq, "back").spec)
+        if self._take(res):
+            self.select(None) if first else self.select_all("music", res.ids)
+        return res
+
+    def split_song(self, t: float) -> bool:
+        """Like split(): the part before t is selected."""
+        res = me.split_at(self.spec, self.total, t)
+        if self._take(res):
+            row = self.ids("music")
+            self.select("music", row[row.index(res.ids[0]) - 1])
+        return res.changed
+
+    def trimmed_song(self, song_id: str, edge: str, file_t: float) -> tuple[float, float]:
+        row = next(r for r in me.songs(me.trim(self.spec, song_id, edge, file_t).spec["music"]) if r["id"] == song_id)
+        return row["in"], row["out"]
+
+    def trim_song(self, song_id: str, edge: str, file_t: float) -> bool:
+        return self._take(me.trim(self.spec, song_id, edge, file_t))
+
+    def trim_music(self) -> bool:
+        """What lies behind the end of the video goes."""
+        return self._take(me.trim_to_video(self.spec, self.total))
+
+    def delete_songs(self, ids: list[str]) -> bool:
+        return self._take(me.delete(self.spec, me.with_silence(self.spec["music"], ids)))
+
+    def move(self, track: str, ids: list[str], index: int) -> bool:
+        """Before the clip or song number `index` of its track. A song takes the silence before it along."""
+        if track == "clips":
+            return self.move_clips(ids, index)
+        music = self.spec["music"]
+        return self._take(me.move(self.spec, me.with_silence(music, ids), me.place_of(music, index)))
+
+    def place_songs(self, ids: list[str], index: int, start: float | None, pull: float = 0.0) -> bool:
+        """Dragged with the mouse (core.musicedit.place)."""
+        return self._take(me.place(self.spec, self.total, ids, index, start, pull))
+
+    def songs_placed(self, ids: list[str], index: int, start: float | None, pull: float = 0.0) -> list[tuple[float, float]]:
+        """Where they would be then."""
+        laid = mu.Playlist(me.place(self.spec, self.total, ids, index, start, pull).spec["music"], self.total).laid
+        return [p.seconds for p in laid if p.id in ids and p.round == 0]
+
+    @property
+    def silences(self) -> list[tuple[str, float, float]]:
+        """(id, start, end) of the silence between songs."""
+        return [(p.id, *p.seconds) for p in self.playlist.laid if not p.file and p.start / mu.RATE < self.reach]
+
+    def close_silence(self, t: float) -> bool:
+        """The one at final second t goes, the songs behind it move up."""
+        ids = [i for i, a, b in self.silences if a <= t < b]
+        return bool(ids) and self._take(me.delete(self.spec, ids[:1]))
+
+    def _song_border(self, t: float) -> int:
+        """Index among the items of the music at which something new for final second t goes."""
+        music, part = self.spec["music"], self.playlist.at(t)
+        if part is None:
+            return me.place_of(music, len(self.rows("music")) if t * mu.RATE >= self.playlist.end else 0)
+        if not part.file:                         # in a silence: before it, so it stays with its song
+            return next(k for k, r in enumerate(music["items"]) if r["id"] == part.id)
+        k = self.ids("music").index(part.id)
+        return me.place_of(music, k + (t * mu.RATE > (part.start + part.end) / 2))
+
+    def set_song(self, song_id: str | list[str], **how) -> bool:
+        """gain (also of several), or silence before one."""
+        if "gain" in how:
+            return self._take(me.set_gain(self.spec, song_id, how["gain"]), f"songgain:{song_id}")
+        return self._take(me.set_silence(self.spec, song_id, how["silence"]), f"silence:{song_id}")
+
+    def set_title(self, file_id: str, title: str) -> bool:
+        return self._take(me.set_title(self.spec, file_id, title), f"title:{file_id}")
+
+    def set_music(self, **values) -> bool:
+        """Level, crossfade, fades, repeat, ducking."""
+        return self._take(me.settle(self.spec, **values), f"music:{','.join(values)}")
+
+    def set_mode(self, mode: str) -> int:
+        """"main" | "back". -> how many clips it muted, or let be heard again"""
+        res = me.set_mode(self.spec, self.seq, mode)
+        self._take(res)
+        return len(res.ids) if res.changed else 0
+
+    def set_gain(self, ids: list[str], gain: float) -> bool:
+        """The volume of the own sound of these clips."""
+        return self._take(ce.set_gain(self.spec, self.seq, ids, gain), f"gain:{ids}")
+
+    @property
+    def unmeasured(self) -> list[dict]:
+        """Files of songs whose loudness is not known yet (a silent one looks the same)."""
+        used = {r["file"] for r in self.rows("music")}
+        return [f for f in self.spec["music"]["files"] if f["id"] in used and f["lufs"] is None and f["peak"] is None
+                and self.song_state.get(f["id"]) != "missing"]
+
+    def measured(self, found: dict) -> bool:
+        """The loudness of a song file became known (core.musicedit.note_measured). Saved, but nothing for undo to stop at."""
+        music = copy.deepcopy(self.spec["music"])
+        if self.source is None:
+            return False
+        self.history.amend(lambda state: me.note_measured(state["music"], found) if "music" in state else None)
+        if not me.note_measured(music, found):
+            return False
+        self.session.update(music=music)
+        self._derive()
+        self.on_change()
+        return True
+
+    def relink_song(self, file_id: str, song: dict) -> bool:
+        """"Choose the file again", and "Keep the edit" for a song that changed."""
+        if file_id not in {f["id"] for f in self.spec["music"]["files"]}:
+            return False
+        return self._take(me.relink(self.spec, self.video, file_id, song))
 
     # ---- stacking order of overlays --------------------------------------------------------------------------------
     def can_restack(self, row_id: str, step: int) -> bool:
@@ -624,6 +923,10 @@ class EditModel:
     # ---- warnings --------------------------------------------------------------------------------------------
     def warnings_for(self, track: str, row_id: str) -> list[v1.Warn]:
         own = [w for w in self.warnings if (w.track, w.id) == (track, row_id)]
+        if track == "music":                      # "" = all of it; a file that is gone concerns every part of that song
+            file = (self.row(track, row_id) or {}).get("file")
+            own = [w for w in self.warnings if w.track == track and (not row_id or w.id == row_id or
+                                                                     w.kind in ("song_missing", "song_changed") and w.value == file)]
         return own + (self._text_warning(row_id) if track == "voice" and self.row(track, row_id) else [])
 
     def fix_label(self, w: v1.Warn) -> str:
@@ -642,7 +945,9 @@ class EditModel:
             self.accept_source() if w.value == cs.MAIN else self.relink(w.value, self.media[w.value])
         elif w.kind == "past_end":
             self.trim(w.id, "out", w.value)
-        elif w.kind == "overlay_hidden":
+        elif w.kind == "music_short":
+            self.set_music(repeat=True)
+        elif w.kind in ("overlay_hidden", "song_past_end"):
             self.delete(w.track, w.id)
 
     def replace_image(self, row_id: str, path: str) -> None:

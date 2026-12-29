@@ -502,10 +502,10 @@ class Editing(WindowBase):
         self.pos = 34.0                                                    # the player went on
         self.pump(0.7)
         self.assertAlmostEqual(self.ws.t, 18, delta=0.02)
-        self.type(self.ws.page.fields[-1], "2,5")
+        self.type(self.ws.page.fields[2], "2,5")
         self.assertEqual((self.clips()[1][3], self.m.total), (2.5, 82))
         self.assertAlmostEqual(self.ws.t, 10 + 24 / 2.5, delta=0.05)       # still the same picture
-        self.type(self.ws.page.fields[-1], "50")
+        self.type(self.ws.page.fields[2], "50")
         self.assertEqual(self.clips()[1][3], 2.5)
         self.assertIn("1 to 8", self.said())
         self.ws.page.sound._command("Keep")

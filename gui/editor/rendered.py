@@ -20,7 +20,14 @@ def _plain(x):
 
 def signature(spec: dict) -> str:
     clean = cs.sanitize_edit(spec)[0]
-    return hashlib.sha256(json.dumps(_plain({k: clean[k] for k in cs.EDITABLE}), sort_keys=True).encode("utf-8")).hexdigest()[:20]
+    if clean["music"] == cs.default_edit()["music"]:           # the same as before there was music: older notes stay good
+        del clean["music"]
+    return hashlib.sha256(json.dumps(_plain({k: clean[k] for k in cs.EDITABLE if k in clean}), sort_keys=True).encode("utf-8")).hexdigest()[:20]
+
+
+def without_music(spec: dict) -> dict:
+    """The edit a file shows that was made without the Music track."""
+    return {k: v for k, v in spec.items() if k != "music"}
 
 
 def _file(video: str) -> str:

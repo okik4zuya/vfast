@@ -335,6 +335,7 @@ class WholeJob(unittest.TestCase):
         win = self.win
         self.shot("start_recent")
         row = win.start.list.winfo_children()[1]                          # the first Recent entry
+        yield from self.until(row.winfo_viewable)                         # a click before it is on the screen gets lost
         row._canvas.event_generate("<Button-1>")
         yield from self.until(lambda: win.ws is not None)
         ws = win.ws

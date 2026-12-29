@@ -27,6 +27,11 @@ class History:
         self._now = copy.deepcopy(state)
         self._tag, self._at = tag or None, self._clock()
 
+    def amend(self, change) -> None:
+        """change(state) on every state in place: something that became known about the edit, not a change of it."""
+        for state in (*self._past, self._now, *self._future):
+            change(state)
+
     @property
     def can_undo(self) -> bool:
         return bool(self._past)

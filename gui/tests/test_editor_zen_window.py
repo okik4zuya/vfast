@@ -189,14 +189,17 @@ class ZenWindow(WindowBase):
 
     def test_the_row_of_buttons_fits_at_760(self):
         self.win.geometry("760x520")
-        self.pump(0.3)
-        bar, x = self.ws.bar, 0
-        for w in bar.winfo_children():
-            if w is not self.ws.said:
-                self.assertTrue(w.winfo_ismapped())
-                self.assertGreaterEqual(w.winfo_width(), w.winfo_reqwidth() - 1)
-                self.assertLessEqual(w.winfo_x() + w.winfo_width(), bar.winfo_width())
-        self.assertGreater(self.ws.said.winfo_width(), 150)                    # room for a message
+        bar = self.ws.bar
+        for longer in (False, True):                                            # music behind the video brings one more button
+            self.ws.timeline.on_tail(longer)
+            self.pump(0.3)
+            self.assertEqual(bool(self.ws.fit_video.winfo_ismapped()), longer)
+            for w in bar.winfo_children():
+                if w is not self.ws.said and (longer or w is not self.ws.fit_video):
+                    self.assertTrue(w.winfo_ismapped())
+                    self.assertGreaterEqual(w.winfo_width(), w.winfo_reqwidth() - 1)
+                    self.assertLessEqual(w.winfo_x() + w.winfo_width(), bar.winfo_width())
+            self.assertGreater(self.ws.said.winfo_width(), 150)                # room for a message
         button = self.ws.zen_button
         self.assertEqual(button.winfo_x() + button.winfo_width(), bar.winfo_width())
 

@@ -11,6 +11,7 @@ from tkinter import filedialog, messagebox
 
 from core import clipedit as ce
 from core import clipspec as cs
+from core import music_render as mr
 from core.clip_render import probe_media
 from core.edit_render import RenderError, name_problem, named_output
 from core.live_overlay import LiveOverlay
@@ -25,13 +26,16 @@ from editor.edit_timeline import focus_is_text
 from editor.eleven import Eleven
 from editor.inspector.script import ScriptPage
 from editor.layout import Layout
+from editor.music_player import MusicPlayer, used_folder
 from editor.recording import Mics, Recording
 from editor.render_job import RenderJob
+from editor.songs import Loudness, read_songs
 from editor.still import Still, active, grab_final
 from editor.watch import Watch
 from editor.waves import Waves
 
 VIDEOS = [("Videos", "*.mp4 *.mkv *.mov *.m4v *.webm *.avi"), ("All files", "*.*")]
+SONGS = [("Music", "*.mp3 *.m4a *.aac *.wav *.flac *.ogg *.opus"), ("All files", "*.*")]
 IMAGES = [("Images", "*.png *.jpg *.jpeg *.webp *.bmp"), ("All files", "*.*")]
 PUSH_MS = 120             # the preview follows a change this fast
 TYPING_S = 2.0            # s without a change before a change from outside is shown to someone who is typing
@@ -64,6 +68,17 @@ def went_along(res: ce.Change) -> str:
     return (", ".join(said) + ".") if said else ""
 
 
+def went_to_start(res: ce.Change, begun: int = 0) -> str:
+    """The same for Copy to start, which takes the cues too. `begun`: cues heard in the clips that start before them."""
+    def many(n, what):
+        return f"{n} {what}{'s' if n > 1 else ''}"
+    came = " and ".join(many(n, what) for n, what in ((res.overlays, "overlay"), (len(res.voice), "cue")) if n)
+    left = " and ".join(many(n, what) for n, what in ((res.left, "overlay"), (res.cues, "cue")) if n)
+    said = ([f"{came} came along"] if came else []) + ([f"{left} left out: there are too many"] if left else []) + \
+        ([f"{many(begun, 'cue')} did not: {'they start' if begun > 1 else 'it starts'} in an earlier clip"] if begun else [])
+    return (", ".join(said) + ".") if said else ""
+
+
 class Workspace(Layout):
     def __init__(self, parent, model, post, on_open):
         """post(fn): run fn on the Tk thread; on_open(): the user wants another video."""
@@ -76,6 +91,7 @@ class Workspace(Layout):
         self._stepped = 0.0                   # when the last frame step was made
         self.playing = False                  # what the player says
         self.each = self.only = False         # Render page: a file per clip; only of the selected ones
+        self.each_music = True                # and with the music that lies under it
         self.render_name = ""                 # what was typed there; "" = the usual name
         super().__init__(parent, model, RenderJob(post, self._render_changed))
         self.live = LiveOverlay()
@@ -91,6 +107,9 @@ class Workspace(Layout):
         self.rec.on_lost = lambda: self.mics.want(again=True)
         self.waves = Waves(post, self.timeline.wave_ready)
         self.timeline.wave = self.waves.get
+        self.loudness = Loudness(post, model.measured, self._push_soon)
+        self.music = MusicPlayer(self.embed, post, lambda text: self.toast(self.explain(text)), lambda: self.rec.busy,
+                                 lambda: self.cue_player.holds_volume)
         src = model.source
         self.stage.set_video_size(src.width, src.height)
         self.timeline.set_fps(float(src.fps))
@@ -191,6 +210,7 @@ class Workspace(Layout):
             self._push_job = None
         row, graph, speeds = self._make_row(), self._make_graph(), preview.speeds(self.model.spec, self.model.seq)
         now, (self._row, self._graph, self._speeds) = (self._row, self._graph, self._speeds), (row, graph, speeds)
+        self._push_music()
         if row != now[0] or (self.embed.loading and (row, graph, speeds) != now):
             if self.cue_player.cue:
                 self.cue_player.stop(back=False)          # its picture is not there any more
@@ -202,6 +222,12 @@ class Workspace(Layout):
             self.embed.set_video_filter(graph)
         if speeds != now[2]:
             self.embed.set_ranges(speeds)
+
+    def _push_music(self):
+        m = self.model
+        files = {f["id"]: cs.real_path(m.video, f) for f in m.spec["music"]["files"]} if m.playlist.runs else {}
+        self.music.update(m.video, used_folder(m, self.live.folder), m.playlist, m.seq, m.envelope, self.t,
+                          [i for i in files if m.song_state.get(i) == "missing"], [i for i, p in files.items() if self.loudness.waiting(p)])
 
     def _follow(self):
         """After an edit the playhead stays on the picture it was on; when that is gone, where it was cut out."""
@@ -228,6 +254,7 @@ class Workspace(Layout):
         self.timeline.refresh()
         if self.model.seq is not self._seq:
             self._follow()
+        self._follow_waves()
         self.page.sync()
         self.refresh_header()
         if self._row is not None and self._make_row() != self._row:
@@ -235,24 +262,24 @@ class Workspace(Layout):
         else:
             self._push_soon()
         self._sync_still()
-        self._follow_waves()
 
     def _follow_waves(self):
         m = self.model
-        self.waves.follow(m.video, [m.media[p.clip.file] for p in m.seq.items], m.writable and not cs.is_default_edit(m.spec))
+        self.waves.follow(m.video, [*(m.media[p.clip.file] for p in m.seq.items), *m.song_files], m.writable and not cs.is_default_edit(m.spec))
+        self.loudness.want([(f, cs.real_path(m.video, f)) for f in m.unmeasured])
 
     def _files(self) -> tuple[set[str], set[str]]:
         m = self.model
         cues = {clip_path(c, m.spec["voice"], m.home) for c in m.rows("voice")}
         images = {os.path.abspath(fx["path"]) for fx in m.rows("overlay") if fx.get("path")}
-        return {x.path for x in m.media.values()}, {p for p in cues | images if p}
+        return {x.path for x in m.media.values()}, {p for p in cues | images | {s.path for s in m.song_files} if p}
 
     def _files_changed(self, gone: set[str], back: dict):
         self.model.files_changed(gone, back)
         names = sorted(os.path.basename(p) for p in gone)
         if names:
-            self.toast(f"{names[0]}{f' and {len(names) - 1} more' if len(names) > 1 else ''} is gone. "
-                       f"{'The ! button beside Undo' if self.zen else 'The Project page (Esc)'} says what to do.")
+            self.toast(f"{names[0]}{f' and {len(names) - 1} more' if len(names) > 1 else ''} is gone: "
+                       f"see {'the ! button beside Undo' if self.zen else 'the Project page (Esc)'}.")
 
     def _look_outside(self, stamp):
         """Another program (Claude) changed the edit's file. It waits for a moment in which nothing is being done; saving here
@@ -282,7 +309,7 @@ class Workspace(Layout):
         self._sync_still()
         self.timeline.show_selection()
         self.show_selected()
-        if self.zen and self.model.selected:
+        if self.zen and self.model.chosen:
             self.zen.picked()
 
     def add_here(self, track: str):
@@ -321,49 +348,70 @@ class Workspace(Layout):
     def mark(self, is_start: bool):
         key = self.model.selected
         if key is None:
+            self._only_one_kind()
             return
 
         def do(t):
-            if len(self.model.selected_clips) > 1:
-                self.toast("Select only one clip for that.")
+            if len(self.model.selected_on(key[0])) > 1:
+                self.toast(f"Select only one {'clip' if key[0] == 'clips' else 'song'} for that.")
             elif self.model.selected == key and not self.model.mark(*key, is_start, t):
-                self.toast({"voice": "A cue has only a Start.", "clips": "Go to a moment inside this clip first."}.get(
+                self.toast({"voice": "A cue has only a Start.", "clips": "Go to a moment inside this clip first.",
+                            "music": "Go to a moment inside this song first."}.get(
                     key[0], "Start must be before End."))
         self.with_playhead(do)
 
     def split(self):
         def do(t):
-            if not self.model.split(t):
+            if song:
+                if not self.model.split_song(t):
+                    self.toast("Go to a moment inside a song first.")
+            elif not self.model.split(t):
                 self.toast("Go to a moment inside a clip first." if self.model.seq.items else "There is no clip to split.")
+        song = bool(self.model.selected_songs)        # S means the track something is selected on
         self.end_move()
         self.with_playhead(do)
 
     def delete_selected(self):
-        if self.model.selected == ("voice", self.rec.cue) and self.rec.busy:
+        if ("voice", self.rec.cue) in self.model.chosen and self.rec.busy:
             self.toast("Stop the recording first.")
+        elif self.model.bunch:
+            self.toast(self.model.delete_bunch())
         elif self.model.selected_clips:
             self.toast(self.model.delete_clips(self.model.selected_clips))
+        elif self.model.selected_songs:
+            self.model.delete_songs(self.model.selected_songs)
         elif self.model.selected:
             self.toast(self.model.delete(*self.model.selected))
 
     # ---- arranging clips --------------------------------------------------------------------------------------------
+    def _only_one_kind(self) -> bool:
+        if self.model.bunch:
+            self.toast("That does not work for blocks of several kinds.")
+        return not self.model.bunch
+
     def _have_clips(self) -> bool:
+        if not self._only_one_kind():
+            return False
         if not self.model.selected_clips:
             self.toast("Select a clip first.")
         return bool(self.model.selected_clips)
 
     def speed_clips(self, speed: float):
-        if self._have_clips():
+        if self.model.selected_songs:
+            self.toast("Songs always play at 1x. Select a clip to change its speed.")
+        elif self._have_clips():
             self.model.set_speed(self.model.selected_clips, speed)
 
     def nudge(self, step: int):
-        if self._have_clips() and not self.model.nudge(step):
-            self.toast("There is no clip before it." if step < 0 else "There is no clip after it.")
+        what = "song" if self.model.selected_songs else "clip"
+        if (what == "song" or self._have_clips()) and not self.model.nudge(step):
+            self.toast(f"There is no {what} {'before' if step < 0 else 'after'} it.")
 
     def copy_clips(self):
-        if self._have_clips():
+        what = "songs" if self.model.selected_songs else "clips"
+        if what == "songs" or self._have_clips():
             n = self.model.copy_clips()
-            self.toast(f"{n} clips copied. Ctrl+V puts them at the playhead." if n > 1 else "Copied. Ctrl+V puts it at the playhead.")
+            self.toast(f"{n} {what} copied. Ctrl+V puts them at the playhead." if n > 1 else "Copied. Ctrl+V puts it at the playhead.")
 
     def paste_clips(self):
         """The playhead goes behind them, so pasting again goes on from there."""
@@ -373,7 +421,13 @@ class Workspace(Layout):
 
         def do(t):
             res = self.model.paste(t)
-            if res.changed:
+            if res.changed and self.model.selected_songs:
+                span = self.model.span("music", res.ids[-1])
+                there = span and span[0] < self.model.total
+                if there:
+                    self.seek(span[1])
+                self.toast("" if there else "It lies behind the end of the video.")
+            elif res.changed:
                 self.seek(self.model.span("clips", res.ids[-1])[1])
                 self.toast(went_along(res))
             else:
@@ -384,8 +438,13 @@ class Workspace(Layout):
     def copy_to_start(self):
         if not self._have_clips():
             return
+        begun = self.model.speech_into(self.model.selected_clips)
         res = self.model.copy_to_start()
-        self.toast(f"Copied to the start. {went_along(res)}" if res.changed else "There are too many clips.")
+        if not res.changed:
+            self.toast("There are too many clips.")
+            return
+        too_long = [w.message for w in self.model.warnings if w.track == "voice" and w.id in res.voice and w.kind in ("cue_over", "cue_overlap", "cue_long")]
+        self.toast(" ".join(["Copied to the start.", *filter(None, [went_to_start(res, begun)]), *too_long[:1]]))
 
     def add_video(self, end: bool = False):
         """The whole of other files at the playhead (or behind everything), in the order of their names; they are trimmed there
@@ -409,6 +468,42 @@ class Workspace(Layout):
             return
         self.end_move()
         do(self.model.total) if end else self.with_playhead(do)
+
+    # ---- songs ------------------------------------------------------------------------------------------------------
+    def add_audio(self):
+        """Songs behind the others, in the order of their names."""
+        if not self.model.seq.items:
+            self.toast("There is no clip to put music under.")
+            return
+        paths = by_name(filedialog.askopenfilenames(parent=self.winfo_toplevel(), title="Add songs", filetypes=SONGS))
+        if paths:
+            self.toast(f"Reading {len(paths)} song{'s' if len(paths) > 1 else ''}…")
+            self._read(lambda: read_songs(paths), lambda found: self._songs_read(*found))
+
+    def _songs_read(self, songs: list[dict], bad: list[str]):
+        m = self.model
+        first = not m.rows("music")
+        if not songs or not m.add_songs(songs).changed:
+            self.toast(bad[0] if bad else "There are too many songs.")
+            return
+        late, n = len(m.unheard_songs), len(songs)
+        said = bad[:1] or [f"{n} song{'s' if n > 1 else ''} added" + (
+            f", {late} behind the end of the video." if late else " as background music." if first and m.spec["music"]["mode"] == "back" else ".")]
+        if len(bad) > 1:
+            said.append(f"{len(bad) - 1} more cannot be used.")
+        if first:
+            self.show_music()                         # there the first choice is made: music first, or background
+        self.toast(" ".join(said))
+
+    def _choose_song(self, file_id: str):
+        path = filedialog.askopenfilename(parent=self.winfo_toplevel(), title="Choose the file again", filetypes=SONGS)
+        if path:
+            self._read_song(file_id, os.path.normpath(path))
+
+    def _read_song(self, file_id: str, path: str):
+        """Another file for a song, or the same one that changed."""
+        self._read(lambda: read_songs([path]),
+                   lambda found: self.model.relink_song(file_id, found[0][0]) if found[0] else self.toast(found[1][0]))
 
     def join(self, ms, bad):
         """Files opened together with this one stand behind it, unless it has an edit already: opening it again must not add
@@ -540,6 +635,11 @@ class Workspace(Layout):
             self.generate(w.id)
         elif w.kind == "file_missing":
             self._choose_file(w.value)
+        elif w.kind == "song_missing":
+            self._choose_song(w.value)
+        elif w.kind == "song_changed":
+            row = next(f for f in self.model.spec["music"]["files"] if f["id"] == w.value)
+            self._read_song(w.value, cs.real_path(self.model.video, row))
         else:
             self.with_playhead(lambda t: self.model.fix(w, t))
 
@@ -696,7 +796,7 @@ class Workspace(Layout):
             self.end_move()
         elif isinstance(self.page, ScriptPage):
             self.page.close()
-        elif self.zen and not self.model.selected and not self.zen.opened:
+        elif self.zen and not self.model.chosen and not self.zen.opened:
             self.set_zen(False)
         else:
             self.model.select(None)
@@ -725,7 +825,8 @@ class Workspace(Layout):
             self.toast(problem)
             return
         self.model.save_now()
-        self.job.start(self.model.video, self.model.spec, quality, clips, self.render_output(quality) if self.render_name else "")
+        self.job.start(self.model.video, self.model.spec, quality, clips, self.render_output(quality) if self.render_name else "",
+                       self.each_music)
 
     def _render_changed(self):
         self.page.sync() if self.showing_render else None
@@ -780,8 +881,12 @@ class Workspace(Layout):
         self.eleven.closed = True
         self.cue_player.close()
         self.waves.close()
+        self.loudness.close()
         self.watch.close()
         self.player.stop()
+        self.music.close()
+        if self.music.track is not None and self.model.writable:       # pieces that nothing plays any more
+            mr.tidy(self.model.video, self.music.names, time.time())
         recent.remember(self.model.video, self.t)
         self.model.on_change = self.model.on_select = self.model.on_saved = lambda: None
         self.model.close()

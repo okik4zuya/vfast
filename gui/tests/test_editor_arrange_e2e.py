@@ -89,7 +89,7 @@ class Arrange(base.WholeJob):
             self.press("Copy to start", ws.page)
             self.assertIn("Copied to the start", ws.said.cget("text"))
             if a == 24:
-                self.assertIn("1 overlay came along, 1 cue did not", ws.said.cget("text"))
+                self.assertIn("1 overlay and 1 cue came along.", ws.said.cget("text"))      # the cue too (since 2026-12-29)
                 self.shot("7_highlight")
         self.assertEqual([(p.clip.start, p.clip.end) for p in m.seq.items[:2]], [(24, 28), (10, 12)])
         yield from self.at(1.5)

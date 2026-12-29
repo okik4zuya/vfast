@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T1
   created: 2026-12-23 14:47
-  updated: 2026-12-28 16:15
+  updated: 2026-12-29 06:03
 ---
 
 # vfast Editor on clips - plan
@@ -22,7 +22,7 @@ Confirmed by the user in chat (2026-12-23), after an interactive mockup:
 - C1. One Video track of clips, always on final time. No Raw / Final switch, no gaps: clips close up by themselves.
 - C2. Split (S), Delete, drag an edge to trim or bring back, drag the body to reorder, speed per clip, insert another file.
 - C3. Ctrl+C / Ctrl+V at the playhead, and "Copy to start" (after earlier highlights, playhead stays). A copy is independent.
-- C4. A copied clip takes its overlays along (a Blur must not get lost), not its cues; a message says so.
+- C4. A copied clip takes its overlays along (a Blur must not get lost), not its cues; a message says so. **Changed by the user 2026-12-29: Copy to start takes the cues along too, paste does not** (built 2026-12-29, below).
 - C5. Highlights with Split first. Marking a range with I / O comes later.
 - C6. No Start / End flag on the playhead (stays clean).
 
@@ -357,6 +357,37 @@ Left: with "keep" the sound of a fast clip can still run ahead of a slow picture
 - After the speed keys: 216 tests passed (finish / window / arrange / files / zen windows, clipedit, model, clip_render, voice); no e2e file was run. The new exe was only started for 10 s on the hidden desktop, the keys were not tried in it.
 - Build again only with the editor closed (PyInstaller replaces `dist/vfast-editor/`). `register.bat` is needed again only when the folder is another one.
 
+## Plan: Copy to start takes the voice along (decided and built 2026-12-29)
+**Decided by the user:** Copy to start also copies the cues of the clip. Why: the hook of a highlight is often the narration, and today the highlight has only the original sound.
+Proposed by Claude in the same message, accepted with it:
+- A copied cue is a new cue that uses the same sound file: nothing is recorded again, no ElevenLabs credits. Independent afterwards, like a copied overlay.
+- Ctrl+C / Ctrl+V stays as it is (overlays yes, cues no), so narration is not doubled by accident.
+- When the narration is longer than the highlight it goes on over the next clip; the editor warns (a cue's voice cannot be trimmed yet, [[vfast-editor-voice-edit]]).
+
+What the code needs (read 2026-12-29, nothing tried):
+- `clipedit.take` only counts the cues (`Clipping.cues`): it must keep the cue rows; `paste` adds them when `t is None`, with new ids and `on` = the copied clip (`twin`), `at` unchanged. Same rule as the count now:
+  cues that are heard in the clip.
+- A cue belongs to the clip in which it STARTS: a highlight cut out of the middle of a sentence gets no voice. Say so in the message.
+- Files are named after cue and take (`take_file_name`); the copy keeps the old names in its takes. `Recording` already skips names that exist. Check that removing a take or a cue never deletes a file the
+  other one uses, and that a new take in one leaves the other alone.
+- The message "voice is not copied" (`workspace.py`) becomes "1 cue came along" for Copy to start. Undo takes back clip, overlays and cues in one step.
+- Text appears twice on the Script page, and in what `cueplan` / `cuetool` hand to Claude: check that both stay right.
+- Existing tests expect no cues in a copy (`test_clipedit`): keep them for paste, change them only for Copy to start.
+Done when tests cover: one and several clips, a sped-up clip, a cue without a take, a second Copy to start, undo, reopening, and a real render in which the narration is heard at both places.
+
+**As built (2026-12-29, uncommitted).** All of "Done when" is covered by `tests/test_editor_copy_voice.py` (13 tests) and one window test.
+- `clipedit`: `Clipping.voice` keeps the cue rows beside the count `cues`; `paste` adds them only when `t is None`; `Change.voice` = ids of the new cues, `Change.cues` = those that did not come along
+  (paste: all; Copy to start: only when there are more than `MAX_CUES`).
+- Message: "Copied to the start. 1 overlay and 1 cue came along." plus "1 cue did not: it starts in an earlier clip" (`EditModel.speech_into`, only cues with sound) plus the first warning about a copied cue.
+- New warning `cue_over` ("Cue 1 goes on for 2.0 s after its highlight, over the next clip."), only for cues on a copy made by Copy to start. `clipspec.highlight_end`: copies that follow one another in the video itself
+  too count as one highlight. It has no button: a cue's voice cannot be trimmed yet. Where the next cue is hit, the older "is still speaking when" warning comes instead.
+- The sound file is shared by name (`c1-t1.flac` in both). Nothing in the editor deletes such files; a new take in the copy is `c5-t2.flac`.
+- `cueplan` / `cuetool` unchanged: both cues are listed, each by its own id; a plan read again stays on the original. **Claude sees the text twice**, so a revision must change both ids.
+- Real render: two highlights (1x with 2 s, 3x with 1.5 s of voice) heard at both places within 30 ms, original silent under both, 0 pictures encoded for the copies.
+- Old tests changed, only where they expected no cues: `test_clipedit.test_copy_to_start_goes_after_earlier_ones`, `test_editor_arrange.test_highlights`,
+  `test_editor_arrange_e2e.test_highlights_intro_recording` (the message).
+- Not tested: listening, real mouse.
+
 ## Handoff to phase 9 (packaging, done)
 Phase 8 is committed (7ff9bf3). Zen mode and the timeline fix are committed too (69f3bc6). Rules: "Rules of the run"; plan: "Packaging", both in [[vfast-editor]].
 - Onedir + zip, own spec (like `gui/recorder.spec`), entry `gui/editor_main.py`, icon, `gui/EDITOR_VERSION`, customtkinter data. `vfast.spec` and `recorder.spec` stay as they are.
@@ -461,6 +492,8 @@ correct the plan where it was wrong, then a "Handoff to phase 5". The user start
   not touched (`cut.py` and the Lua script stay for them).
 
 ## Change log
+- 2026-12-29 06:03: Copy to start with voice built and tested.
+- 2026-12-29 05:50: C4 changed by the user: Copy to start takes the cues along; plan written, not built.
 - 2026-12-28 16:15: What was and was not tested after the speed keys.
 - 2026-12-28 16:13: exe and zip built again with the speed keys.
 - 2026-12-28 15:51: Keys 1-8 for the speed; 216 tests passed, exe and zip not built again yet (the editor was open).

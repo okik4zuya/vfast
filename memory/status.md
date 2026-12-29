@@ -5,23 +5,31 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-29 04:34
+  updated: 2026-12-29 10:01
 ---
 
 # vfast — Status
 
 ## Current state
 
-**2026-12-28 16:15. HEAD 78e2b42, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.** Everything up to phase 9 of vfast Editor is committed.
-- **Uncommitted, built into `dist/vfast-editor/` and the zip, not click-tested by the user:** no jump behind a sped-up clip any more; D deletes; 8x button (1x gone); name of the rendered file can be typed; speed keys 1-8 - [[vfast-editor-clips]]. Commit when the user says it works.
+**2026-12-29 08:06. HEAD 71205fc, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.** Uncommitted: the two items below and `memory/`. No exe or zip was built from them.
+- **Uncommitted, not click-tested:** Copy to start takes the voice along - [[vfast-editor-clips]].
+- **Uncommitted, not click-tested, not listened to:** music (phases B and C): Music track, "Audio…", Music and Song pages, volume per clip, tracklist, preview with a second player, tick box for "Each clip as a file"; 876 of 877 tests OK (the other one needs a real screen) - [[vfast-editor-music]].
+- **Committed (71205fc), built into `dist/vfast-editor/` and the zip, not click-tested by the user:** no jump behind a sped-up clip any more; D deletes; 8x button (1x gone); name of the rendered file can be typed; speed keys 1-8 - [[vfast-editor-clips]].
 - Committed, click-test not reported: zen mode [[vfast-editor-zen-mode]], script page [[vfast-editor-script-page]], changes from outside [[vfast-editor-outside-changes]], Trim / Cut on the new timeline [[timeline-migration]].
-- **Uncommitted, 2026-12-29:** Screen Recorder goes on by itself after a UAC prompt / lock froze the picture; recorder exe rebuilt and confirmed by the user on a real recording, vfast.exe not rebuilt - [[screen-record]].
-- No phase left. Put off, plan only: [[vfast-editor-voice-edit]].
+- Committed (71205fc): Screen Recorder goes on by itself after a UAC prompt / lock froze the picture; recorder exe rebuilt and confirmed by the user on a real recording, vfast.exe not rebuilt - [[screen-record]].
+- **Next: the user's click-test and listening (music and Copy to start together; list given in chat), then the commit when the user asks, then phase D** - "Handoff to phase D" in [[vfast-editor-music]].
+- **vfast.exe is deprecated (user, 2026-12-29).** Plans written, no code: vfast Downloader [[vfast-downloader]], one package for the three apps [[vfast-suite]]. Phase 1 of the Downloader waits for the user's go. Editor phase D planned anew: one-click Styles [[vfast-editor-music]].
+- Put off, plan only: [[vfast-editor-voice-edit]].
 - Waiting for the user: TTS route [[voiceover-engines]], speed-up phase 3 [[cut-speed-ranges]], listening [[denoise-voice-presets]].
 - Open click-tests and rebuilds: `todo-list.md`.
 
 ## Archive
 
+- 2026-12-29 08:06: music window (phase C) built, preview sync measured, uncommitted - [[vfast-editor-music]].
+- 2026-12-29 06:58: Copy to start with voice, then the music engine (phase B) built and tested, uncommitted - [[vfast-editor-clips]], [[vfast-editor-music]].
+- 2026-12-29 05:19: phase A of the music plan: sync of a second player measured, go; music as pieces; handoff to B - [[vfast-editor-music]].
+- 2026-12-29 04:46: plan for music, volume per clip, ducking, tracklist, looks and slow motion written after a discussion; no code - [[vfast-editor-music]].
 - 2026-12-29 04:29: frozen picture in screen recordings diagnosed and fixed (parts, joined at Stop), uncommitted - [[screen-record]].
 - 2026-12-28 16:15: session end - speed keys 1-8 (one or several clips), exe and zip built again, uncommitted; click-test list given to the user - [[vfast-editor-clips]].
 - 2026-12-28 12:56: session end - preview jump behind sped-up clips, D key, 8x button, render name; editor and zip built twice, uncommitted - [[vfast-editor-clips]].

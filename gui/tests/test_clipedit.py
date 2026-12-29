@@ -202,14 +202,14 @@ class Editing(unittest.TestCase):
     def test_copy_to_start_goes_after_earlier_ones(self):
         spec = self.full()
         one = ce.copy(spec, seq(spec), ["v3"])
-        self.assertEqual((one.cues, one.overlays), (1, 1))
+        self.assertEqual((one.cues, one.overlays, one.voice), (0, 1, ["c3"]))           # cues come along (since 2026-12-29)
         two = ce.copy(one.spec, seq(one.spec), ["v1"]).spec
         self.assertEqual([(c["file"], c["in"]) for c in two["clips"]],
                          [(c["file"], c["in"]) for c in (spec["clips"][2], spec["clips"][0], *spec["clips"])])
         # independent: the copy's blur is another overlay
         copied = next(fx for fx in two["overlay"] if fx["type"] == "blur" and fx["parts"][0]["clip"] == two["clips"][1]["id"])
         self.assertNotIn(copied["id"], ("o1", "o2"))
-        self.assertEqual(len(two["voice"]["cues"]), 2)
+        self.assertEqual([(c["id"], c["on"]) for c in two["voice"]["cues"]], [("c1", "v1"), ("c2", "v3"), ("c3", "v4"), ("c4", "v5")])
 
     def test_copy_into_the_middle_of_itself(self):
         spec = self.full()

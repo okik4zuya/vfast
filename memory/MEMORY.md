@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-29 04:29
+  updated: 2026-12-29 10:01
 ---
 
 # vfast — Memory Index
@@ -36,9 +36,17 @@ metadata:
 - [vfast-editor-zen-mode.md](memories/vfast-editor-zen-mode.md) — zen mode (built, committed 69f3bc6): F11, floating timeline, H; trial numbers, rules, traps, gaps
 - [vfast-editor-script-page.md](memories/vfast-editor-script-page.md) — voiceover workflow (plan, core/cueplan.py), growing cue box, Ctrl+↑/↓, Script page; typing delay, traps
 - [vfast-editor-outside-changes.md](memories/vfast-editor-outside-changes.md) — editor reloads what Claude writes to .edit.json, core/cuetool.py, skill vfast-voiceover, tests on a hidden desktop
+- [vfast-editor-music.md](memories/vfast-editor-music.md) — phases A-C built (preview trial, engine, window; C not click-tested), D (one-click Styles, Brighter, 0.5x; planned anew 2026-12-29) next: Music track, playlist, volume per clip, ducking, tracklist; phases A-E
+- [vfast-downloader.md](memories/vfast-downloader.md) — plan (not built): standalone downloader, queue, layout, phases, yt-dlp facts of 2026.12.12
+- [vfast-suite.md](memories/vfast-suite.md) — plan (not built): Editor + Recorder + Downloader in one folder with one bin/; vfast.exe deprecated, gaps left
 
 ## Change log
 
+- 2026-12-29 10:01: [[vfast-editor-music]] line: phase D planned anew.
+- 2026-12-29 09:41: Added [[vfast-downloader]] and [[vfast-suite]] (plans only).
+- 2026-12-29 08:06: [[vfast-editor-music]] line: phase C done.
+- 2026-12-29 06:58: [[vfast-editor-music]] line: phase B done.
+- 2026-12-29 04:46: Added [[vfast-editor-music]] (plan only).
 - 2026-12-29 04:29: [[screen-record]] line: frozen picture.
 - 2026-12-24 19:43: [[vfast-editor-clips]] line: phase 9 done.
 - 2026-12-24 17:10: Added [[vfast-editor-outside-changes]].

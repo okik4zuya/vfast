@@ -6,7 +6,9 @@ import customtkinter as ctk
 
 from editor import theme, trouble
 from editor.edit_timeline import EditTimeline
+from editor.inspector.bunch import BunchPage
 from editor.inspector.clip import ClipPage, ClipsPage
+from editor.inspector.music import MusicPage, SongPage, SongsPage
 from editor.inspector.overlay import OverlayPage
 from editor.inspector.project import AboutPage, ProjectPage, ShortcutsPage
 from editor.inspector.render import RenderPage
@@ -16,7 +18,7 @@ from editor.inspector.voice import CuePage
 from editor.stage import Stage
 from editor.zen import Zen
 
-PAGES = {"clips": ClipPage, "overlay": OverlayPage, "voice": CuePage}
+PAGES = {"clips": ClipPage, "overlay": OverlayPage, "voice": CuePage, "music": SongPage}
 PANEL_W = 268
 SCRIPT_W, SCRIPT_MIN = 460, 300        # inside of the Script page; narrower in a small window:
 VIDEO_W = 380             # what it leaves to the video
@@ -100,6 +102,8 @@ class Layout(ctk.CTkFrame):
         theme.label(bar, "Add", muted=True).pack(side="left", padx=(0, 6))
         self.video_button = theme.button(bar, "Video…", self.add_video)
         self.video_button.pack(side="left")
+        self.audio_button = theme.button(bar, "Audio…", self.add_audio)
+        self.audio_button.pack(side="left")
         self.overlay_button = theme.button(bar, "Overlay ▾", lambda: self.popup_overlay(None))
         self.overlay_button.pack(side="left")
         theme.button(bar, "Voice", lambda: self.add_here("voice")).pack(side="left")
@@ -107,11 +111,15 @@ class Layout(ctk.CTkFrame):
         self.zen_button = theme.button(bar, "", self.toggle_zen, width=32, image=self.zen_icons[0])
         self.zen_button.pack(side="right")
         self.zen_tip = theme.Tip(self.zen_button, lambda: "Exit zen mode (F11)" if self.zen else "Zen mode (F11)")
-        theme.button(bar, "Fit", lambda: self.timeline.zoom_full(), width=40).pack(side="right")
+        fit = theme.button(bar, "Fit", lambda: self.timeline.zoom_full(), width=40)
+        fit.pack(side="right")
+        self.fit_video = theme.button(bar, "Fit video", lambda: self.timeline.fit_video(), width=40)      # only with music behind the video
         self.said = tk.Label(bar, text="", width=1, anchor="center", bg=theme.BG, fg=theme.WARN_TEXT, font=("Segoe UI", 9))
         self.said.pack(side="left", fill="x", expand=True, padx=8)
         self.timeline = EditTimeline(low, self.model, self.seek, self.add_at)
         self.timeline.pack(fill="x", padx=(12, 6), pady=(2, 8))
+        self.timeline.on_name = lambda track: self.show_music()
+        self.timeline.on_tail = lambda there: self.fit_video.pack(side="right", after=fit) if there else self.fit_video.pack_forget()
         self._add_time = None
         self.overlay_menu = theme.menu(self)
         for kind in ("text", "blur", "image"):
@@ -201,6 +209,11 @@ class Layout(ctk.CTkFrame):
         if self.zen:
             self.zen.page_shown()
 
+    def show_music(self):
+        """What counts for all songs. Nothing is selected then, so that Delete means nothing."""
+        self.model.select(None)
+        self.show_page(MusicPage)
+
     # ---- zen mode ------------------------------------------------------------------------------------------
     def toggle_zen(self):
         self.set_zen(self.zen is None)
@@ -225,13 +238,21 @@ class Layout(ctk.CTkFrame):
 
     def show_selected(self):
         key = self.model.selected
-        if isinstance(self.page, ScriptPage) and not self.page.leaving and (key is None or key[0] == "voice"):
-            self.page.follow()                     # it stays until ✕, Esc, or a clip or overlay is chosen
-        elif len(self.model.selected_clips) > 1:
-            if isinstance(self.page, ClipsPage):
+        if self.model.bunch:
+            if isinstance(self.page, BunchPage):
                 self.page.sync()
             else:
-                self.show_page(ClipsPage)
+                self.show_page(BunchPage)
+        elif isinstance(self.page, ScriptPage) and not self.page.leaving and (key is None or key[0] == "voice"):
+            self.page.follow()                     # it stays until ✕, Esc, or a clip or overlay is chosen
+        elif len(self.model.selected_clips) > 1 or len(self.model.selected_songs) > 1:
+            cls = ClipsPage if key[0] == "clips" else SongsPage
+            if isinstance(self.page, cls):
+                self.page.sync()
+            else:
+                self.show_page(cls)
+        elif key and key[0] == "music" and isinstance(self.page, SongPage):
+            self.page.show(key[1])
         elif key and key[0] == "clips" and isinstance(self.page, ClipPage):
             self.page.show(key[1])                 # the same page: Split, Split, Delete goes quickly
         elif key and key[0] == "voice" and isinstance(self.page, CuePage):
@@ -244,7 +265,7 @@ class Layout(ctk.CTkFrame):
 
     def show_block(self, track=None, row_id: str = ""):
         """Also when it is selected already but another page is open."""
-        if self.model.selected == ((track, row_id) if track else None):
+        if self.model.selected == ((track, row_id) if track else None) and not self.model.bunch:
             self.show_selected()
         else:
             self.model.select(track, row_id)

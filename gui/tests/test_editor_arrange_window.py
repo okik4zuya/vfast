@@ -9,6 +9,7 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from core.sequence import Media  # noqa: E402
+from editor.inspector.script import ScriptPage  # noqa: E402
 from tests import test_editor_window as base  # noqa: E402
 
 SHIFT, BUTTON = 0x1, 0x100
@@ -172,6 +173,25 @@ class Arrange(base.WindowBase):
         self.shift(40)
         self.press("Copy to start")
         self.assertEqual([round(p.clip.start) for p in self.m.seq.items], [20, 50, 20, 50, 0, 20, 50])
+
+    def test_copy_to_start_with_voice(self):
+        self.three()
+        cid = self.m.add("voice", 47)
+        self.m.update_row("voice", cid, text="kata " * 40)                 # an estimate, longer than what is left of the clip
+        self.click(35, self.y(0))
+        self.go(35)
+        self.press("Copy to start")
+        self.assertIn("Copied to the start. 1 cue came along.", self.said())
+        self.assertEqual((self.m.selected, len(self.m.rows("voice"))), (("clips", "v2"), 2))
+        self.assertAlmostEqual(self.ws.t, 65, delta=0.02)
+        self.ws.show_page(ScriptPage)                                      # the text stands there twice, each cue for itself
+        self.pump(0.3)
+        page = self.ws.page
+        self.assertEqual(page.order, self.m.cue_order)
+        self.assertEqual({page.rows[i].text.get("1.0", "end").strip() for i in page.order}, {("kata " * 40).strip()})
+        self.key("<Control-z>")
+        self.pump()
+        self.assertEqual((len(self.order()), len(self.m.rows("voice"))), (3, 1))
 
     def add_video(self, m, t):
         self.go(t)

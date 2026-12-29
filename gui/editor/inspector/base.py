@@ -71,6 +71,27 @@ class Page(ctk.CTkFrame):
         lab.pack(fill="x", pady=2)
         return lab
 
+    def number(self, name: str, read, write, lo: float, hi: float, width: int = 64) -> ctk.CTkFrame:
+        """A row with one number. read() -> it, None = not one but several; write(number)."""
+        def shown():
+            x = read()
+            return "" if x is None else f"{round(x, 2) + 0:g}"
+
+        def typed(text: str) -> str:
+            try:
+                x = float(text.lower().replace("db", "").replace("\u2212", "-").replace(",", ".").strip().rstrip("s"))
+            except ValueError:
+                x = float("nan")
+            if not lo <= x <= hi:
+                self.ws.toast(f"A number from {lo:g} to {hi:g}, please.")
+                return "bad"
+            write(x)
+            return ""
+        r = self.row(name)
+        r.field = self.field(r, shown, typed, width)
+        r.field.pack(side="right")
+        return r
+
     def field(self, parent, read, write, width: int = 110, live: bool = False) -> "Field":
         f = Field(parent, read, write, width, live)
         self.fields.append(f)

@@ -6,7 +6,8 @@ What overlays and cues do:
              out never uncovers something that was blurred. A cue goes to the half that holds its moment.
     trim     only hides; nothing is changed on overlays and cues
     delete   overlays go with their clip; cues stay, without a clip and silent
-    copy     overlays are copied (as new, independent ones), cues are not
+    copy     overlays are copied (as new, independent ones); cues only by "Copy to start": as new cues that use the same
+             sound files. Pasting leaves them out, so narration is not doubled by accident
     move     both follow the content
 """
 import copy as _copy
@@ -14,6 +15,7 @@ import os
 from dataclasses import dataclass, field
 
 from core import clipspec as cs
+from core import music as mu
 from core import voiceover as vo
 from core.editspec import MIN_LENGTH
 from core.sequence import TOL, Media, Sequence
@@ -26,6 +28,7 @@ class Change:
     ids: list[str] = field(default_factory=list)     # the clips to select afterwards
     changed: bool = True
     cues: int = 0                # delete: cues that lost their clip; copy: cues that were not copied
+    voice: list[str] = field(default_factory=list)   # Copy to start: ids of the cues it made
     overlays: int = 0            # delete: overlays that are gone; copy: overlays made
     file: str = ""               # relink: the id of the file
     left: int = 0                # paste: overlays that did not fit into the edit any more
@@ -37,7 +40,7 @@ def _start(spec: dict, seq: Sequence) -> dict:
     new = _copy.deepcopy(spec)
     if new["clips"] is None:
         new["clips"] = [{"id": p.clip.id, "file": p.clip.file, "in": p.clip.start, "out": p.clip.end, "speed": p.clip.speed,
-                         **({"mute": True} if p.clip.mute else {})}
+                         **({"mute": True} if p.clip.mute else {}), **({"gain": p.clip.gain} if p.clip.gain else {})}
                         for p in seq.items]
     return new
 
@@ -126,8 +129,21 @@ def set_mute(spec: dict, seq: Sequence, ids, mute: bool) -> Change:
     for i in ids:
         row = _row(new, i)
         row.pop("mute", None)
+        row.pop("hush", None)
         if mute:
             row["mute"] = True
+    return Change(new, ids) if ids else Change(spec, changed=False)
+
+
+def set_gain(spec: dict, seq: Sequence, ids: str | list[str], gain: float) -> Change:
+    """The volume of the clips' own sound, in dB. A muted clip keeps it for later."""
+    gain = round(min(max(float(gain), mu.GAIN_MIN), mu.GAIN_MAX), 6)
+    new, ids = _start(spec, seq), [i for i in ([ids] if isinstance(ids, str) else ids) if i in seq and seq[i].clip.gain != gain]
+    for i in ids:
+        row = _row(new, i)
+        row.pop("gain", None)
+        if gain:
+            row["gain"] = gain
     return Change(new, ids) if ids else Change(spec, changed=False)
 
 
@@ -158,7 +174,8 @@ class Clipping:
     clips: list[dict]
     overlay: list[dict]          # whole overlays, with the parts on these clips only
     files: list[dict]
-    cues: int                    # cues heard in these clips; they are not copied
+    cues: int                    # cues heard in these clips (they START there)
+    voice: list[dict] = field(default_factory=list)  # these cues; only "Copy to start" uses them
 
 
 def take(spec: dict, seq: Sequence, ids) -> Clipping:
@@ -166,12 +183,13 @@ def take(spec: dict, seq: Sequence, ids) -> Clipping:
     clips = [c for c in old["clips"] if c["id"] in ids]
     overlay = [dict(fx, parts=parts) for fx in old["overlay"] if (parts := [p for p in fx["parts"] if p["clip"] in ids])]
     used = {c["file"] for c in clips}
-    return Clipping(clips, overlay, [f for f in old["files"] if f["id"] in used],
-                    sum(c["on"] in ids and cs.cue_start(c, seq) is not None for c in old["voice"]["cues"]))
+    voice = [c for c in old["voice"]["cues"] if c["on"] in ids and cs.cue_start(c, seq) is not None]
+    return Clipping(clips, overlay, [f for f in old["files"] if f["id"] in used], len(voice), voice)
 
 
 def paste(spec: dict, seq: Sequence, what: Clipping, t: float | None = None) -> Change:
-    """Independent copies at final second t; t None = "Copy to start", after the copies already made that way."""
+    """Independent copies at final second t; t None = "Copy to start", after the copies already made that way: there the cues
+    come along."""
     if not what.clips or len(seq.items) + len(what.clips) >= cs.MAX_CLIPS:
         return Change(spec, changed=False)
     if t is None:
@@ -203,7 +221,14 @@ def paste(spec: dict, seq: Sequence, what: Clipping, t: float | None = None) -> 
         new["overlay"].insert(k + 1, {**_copy.deepcopy(old), "id": cs.next_id(new["overlay"], "overlay"),
                                       "parts": [dict(p, clip=twin[p["clip"]]) for p in old["parts"]]})
         made += 1
-    return Change(new, list(twin.values()), overlays=made, cues=what.cues, left=len(what.overlay) - made, files=brought)
+    voice, cues = [], new["voice"]["cues"]
+    for old in what.voice if t is None else ():
+        if len(cues) >= vo.MAX_CUES:
+            break
+        voice.append(cs.next_id(cues, "voice"))
+        cues.append({**_copy.deepcopy(old), "id": voice[-1], "on": twin[old["on"]]})
+    return Change(new, list(twin.values()), overlays=made, cues=what.cues - len(voice), voice=voice, left=len(what.overlay) - made,
+                  files=brought)
 
 
 def copy(spec: dict, seq: Sequence, ids, t: float | None = None) -> Change:

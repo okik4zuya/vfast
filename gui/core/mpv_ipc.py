@@ -93,6 +93,45 @@ def watch_property(pipe_name: str, prop: str, on_value: Callable[[object], None]
         return
 
 
+class Connection:
+    """One lasting connection, one question after another: a question takes under 1 ms, where send_command needs a new pipe each time.
+    OSError when mpv is gone. For one thread that is not Tk's."""
+
+    def __init__(self, pipe_name: str, connect_timeout: float = 10.0):
+        self._pipe = _open_pipe(pipe_name, time.monotonic() + connect_timeout)
+        self._n, self._buf = 0, b""
+
+    def ask(self, *command):
+        """The answer's data; None also when mpv says no."""
+        self._n += 1
+        self._pipe.write(json.dumps({"command": list(command), "request_id": self._n}).encode("utf-8") + b"\n")
+        while True:
+            while b"\n" in self._buf:
+                line, _, self._buf = self._buf.partition(b"\n")
+                try:
+                    msg = json.loads(line.decode("utf-8"))
+                except ValueError:
+                    continue
+                if isinstance(msg, dict) and msg.get("request_id") == self._n and "error" in msg:
+                    return msg.get("data") if msg["error"] == "success" else None
+            chunk = self._pipe.read(65536)
+            if not chunk:
+                raise OSError("mpv is gone")
+            self._buf += chunk
+
+    def get(self, prop: str):
+        return self.ask("get_property", prop)
+
+    def set(self, prop: str, value):
+        return self.ask("set_property", prop, value)
+
+    def close(self):
+        try:
+            self._pipe.close()
+        except OSError:
+            pass
+
+
 def query_property(pipe_name: str, prop: str, timeout: float = 1.5) -> Optional[float]:
     resp = send_command(pipe_name, ["get_property", prop], timeout=timeout)
     if resp and resp.get("error") == "success":

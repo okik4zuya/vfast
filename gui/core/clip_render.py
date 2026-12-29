@@ -2,6 +2,7 @@
 
     1 Picture  <base>.edit/clips/<quality>-<sig>.mp4   each clip with its overlays: project size and rate, exact frames
     2 Voice    <base>.edit/voice-<sig>.flac            the cues on final time (core/voiceover.py)
+      Music    <base>.edit/music/<sig>.flac            the Music track in pieces (core/music_render.py), if there is one
                -> the output                           the clip files copied one after another + original sound, cut to
                                                        exact samples and fed through a pipe, + voice -> AAC
 
@@ -22,11 +23,14 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass, replace
 from fractions import Fraction
 
 from core import clipspec as cs
 from core import edit_render as er
+from core import music as mu
+from core import music_render as mr
 from core import voiceover as vo
 from core.cut import atempo_chain
 from core.edit_render import RenderError, Result, Stopped, _FLAGS, _remove, sound_graph
@@ -298,6 +302,7 @@ class SoundRun:
     first: int                   # samples of the finished sound
     last: int
     mute: bool = False
+    gain: float = 0.0            # dB
 
 
 def sound_runs(seq: Sequence, rate: int) -> list[SoundRun]:
@@ -307,10 +312,10 @@ def sound_runs(seq: Sequence, rate: int) -> list[SoundRun]:
         c = p.clip
         a, b = (round(k * rate / seq.fps) for k in (p.out, p.out + p.n))
         last = runs[-1] if runs else None
-        if last and whole and (last.file, last.speed, last.mute) == (c.file, c.speed, c.mute) and abs(last.end - c.start) < 1e-4:
+        if last and whole and (last.file, last.speed, last.mute, last.gain) == (c.file, c.speed, c.mute, c.gain) and abs(last.end - c.start) < 1e-4:
             runs[-1] = replace(last, end=c.end, last=b)
         else:
-            runs.append(SoundRun(c.file, c.start, c.end, c.speed, a, b, c.mute))
+            runs.append(SoundRun(c.file, c.start, c.end, c.speed, a, b, c.mute, c.gain))
         whole = abs(p.n * c.speed / float(seq.fps) - p.length) < 1e-3
     return runs
 
@@ -320,9 +325,12 @@ def sound_filters(run: SoundRun, rate: int, lead: float) -> str:
     fade = min(max(round(FADE * rate), 1), max(n // 2, 1))
     tempo = "" if run.speed == 1 else f"{atempo_chain(run.speed)},"
     fmt = f"aformat=sample_fmts=s16:sample_rates={rate}:channel_layouts=stereo"
+    gain = f"volume={run.gain:.6f}dB:precision=float," if run.gain else ""
+    if run.gain > 0:                                 # louder than the file can be: a limiter, not a cut
+        gain += f"alimiter=limit=0.97:level=0:latency=1,apad=whole_len={n},atrim=end_sample={n},"
     return (f"aresample={rate}:async=1:first_pts=0,{fmt},atrim=start_sample={round(lead * rate)}"
             f":end_sample={round((lead + run.end - run.start) * rate)},asetpts=PTS-STARTPTS,{tempo}{fmt},apad=whole_len={n},"
-            f"atrim=end_sample={n},afade=t=in:ss=0:ns={fade},afade=t=out:ss={n - fade}:ns={fade}")
+            f"atrim=end_sample={n},{gain}afade=t=in:ss=0:ns={fade},afade=t=out:ss={n - fade}:ns={fade}")
 
 
 # ---- running --------------------------------------------------------------------------------------------------------------
@@ -342,6 +350,8 @@ class ClipRender(er.Render):
         self._share = (0.0, 0.0)             # of the picture: done before this clip, this clip
         self._helper = None
         self._voice_folder = None            # None = kept beside the clip files, for the next render
+        self._row = None                     # the Music track of the whole video in pieces; None = no music
+        self._part_of = None                 # final second at which the clip starts that becomes a file of its own
 
     def _relay(self, step: str, fraction: float):
         if step == "clip":
@@ -369,10 +379,12 @@ class ClipRender(er.Render):
         if not seq.items:
             raise RenderError("everything is removed: there is nothing to render")
         self._usable(seq, seq.items, [self.output])
+        self._read_music(seq)
         with tempfile.TemporaryDirectory(prefix="vfast-editor-render-", ignore_cleanup_errors=True) as tmp:
             files = self._make(seq, tmp, self._res)
         if files is not None:
             self._tidy({os.path.basename(p) for p in files})
+        mr.tidy(self.video, self._row or [], self._began)
         for name in os.listdir(cs.work_dir(self.video)):          # big files of the first version, of no use any more
             if re.fullmatch(r"(picture|draft)-[0-9a-f]{16}\.mp4", name):
                 _remove(os.path.join(cs.work_dir(self.video), name))
@@ -400,6 +412,44 @@ class ClipRender(er.Render):
         self.on_progress("picture", 1.0)
         self._finish(seq, picture, files is not None, tmp, res)
         return files
+
+    # ---- music --------------------------------------------------------------------------------------------------
+    def _read_music(self, seq: Sequence):
+        """Before anything is encoded: what is wrong with the songs should be known at once."""
+        self._began = time.time()
+        music = self.spec.get("music")
+        if not mu.has_songs(music):
+            return
+        heard = {p.file for p in mu.Playlist(music, seq.length).parts if p.file}
+        for f in music["files"]:
+            if f["id"] in heard and not os.path.isfile(cs.real_path(self.video, f)):
+                raise RenderError(f"a song of this edit is gone: {cs.real_path(self.video, f)}")
+
+        def running(proc):
+            self._helper = proc
+        try:
+            music = mr.complete(music, self.video, running, self._check)
+        except RenderError:
+            self._check()                            # stopped: that is why the song could not be read
+            raise
+        finally:
+            self._helper = None
+        self.spec = dict(self.spec, music=music)
+        self._row = mu.pieces(mu.Playlist(music, seq.length))
+
+    def _bed(self, total: float, placements: list, tmp: str) -> mr.Bed | None:
+        """The music under this file, its pieces made where there are none yet."""
+        if not self._row:
+            return None
+        first = self._part_of or 0.0
+        spans = [(a + first, b + first) for a, b in er.cue_spans(placements, total)]
+        start, n = round(first * mu.RATE), round(total * mu.RATE)
+        bed = mr.Bed(self._row, mr.folder_of(self.video), start, min(n, self._row[-1].start + self._row[-1].n - start),
+                     mu.envelope(self.spec["music"], spans), self._part_of is not None)
+        if not any(p.layers for p in bed.pieces()):
+            return None
+        mr.make(bed.pieces(), self.video, lambda args: self._ffmpeg(args, "voice", 0, args[-1], tmp), lambda k, n: self.on_progress("voice", 0.1 * k / max(n, 1)))
+        return bed
 
     # ---- step 1 -------------------------------------------------------------------------------------------------
     def _clips(self, seq: Sequence, tmp: str, res: ClipResult) -> list[str]:
@@ -484,15 +534,18 @@ class ClipRender(er.Render):
         main, total = seq.media[cs.MAIN], seq.length
         original = any(m.has_audio for m in used)
         rate = main.rate if main.has_audio else next((m.rate for m in used if m.has_audio), 44100)
+        if self._row:                                # never worse than the music; a muted clip has no say in it
+            rate = max(rate, mu.RATE) if original else mu.RATE
         voice, placements = self._voice(seq, rate, res)
+        bed = self._bed(total, placements, tmp)
         self.on_progress("voice", 0.1)
         spans = er.cue_spans(placements, total) if self.spec["original"] != "keep" else []
-        graph = sound_graph(total, rate, original, voice is not None, spans)
+        graph = sound_graph(total, rate, original, voice is not None, spans, bed.filters() if bed else "")
 
         sound = ["-f", "s16le", "-ar", str(rate), "-ac", "2", "-i", "pipe:0"] if original else []
-        track = ["-i", os.path.abspath(voice)] if voice else []
-        # sound_graph reads the original from input 0 and the voice from input 1
-        inputs, v = ([*sound, *track, *picture], 1 + bool(voice)) if original else ([*picture, *track], 0)
+        track = [*(["-i", os.path.abspath(voice)] if voice else []), *(bed.input(tmp) if bed else [])]
+        # sound_graph reads the original from input 0, the voice from input 1 and the music from the one after it
+        inputs, v = ([*sound, *track, *picture], 1 + bool(voice) + bool(bed)) if original else ([*picture, *track], 0)
         part = self.output + ".part"
         cmd = [*inputs, "-map", f"{v}:v:0", "-c:v", "copy", "-map_metadata", "-1" if joined else str(v)]
         if joined:                                   # the joined file's times come in microseconds: back onto the frames
@@ -599,11 +652,12 @@ def each_outputs(video: str, seq: Sequence, quality: str = "full") -> dict[str, 
 
 class EachRender(ClipRender):
     """Every clip (or only `clips`) as a file of its own, with its overlays and the cues that start on it. The clip files are
-    those of the whole video, so one render helps the other. Result.outputs: the finished files, also after Stop or an error."""
+    those of the whole video, so one render helps the other. Result.outputs: the finished files, also after Stop or an error.
+    Each file gets the music that lies under its clip, with short fades; `music` False leaves it out."""
 
-    def __init__(self, video: str, spec: dict, clips=(), quality: str = "full", on_progress=lambda step, fraction: None):
+    def __init__(self, video: str, spec: dict, clips=(), quality: str = "full", on_progress=lambda step, fraction: None, music: bool = True):
         super().__init__(video, spec, each_folder(video, quality), quality, self._whole)
-        self._want, self._report = set(clips), on_progress
+        self._want, self._report, self._music = set(clips), on_progress, music
         self._part = (0.0, 1.0)              # of all files: done before this one, this one
 
     def _whole(self, step: str, fraction: float):
@@ -617,6 +671,9 @@ class EachRender(ClipRender):
             raise RenderError("there is no clip to render")
         outputs = each_outputs(self.video, seq, self.quality)
         self._usable(seq, items, [outputs[p.clip.id] for p in items])
+        if self._music:
+            self._read_music(seq)
+            whole = self.spec
         os.makedirs(folder, exist_ok=True)
         cues, ids = cs.ordered_cues(whole, seq), {p.clip.id for p in items}
         res.skipped = tuple(f"Cue {i + 1}: {cs.cue_problem(cues[i], seq) or why}" for i, why in vo.mix_plan(
@@ -629,16 +686,18 @@ class EachRender(ClipRender):
                 voice = dict(whole["voice"], cues=[c for c in whole["voice"]["cues"] if c["on"] == p.clip.id])
                 self.spec, self.output = dict(whole, clips=rows, voice=voice), outputs[p.clip.id]
                 with tempfile.TemporaryDirectory(prefix="vfast-editor-render-", ignore_cleanup_errors=True) as tmp:
-                    self._voice_folder = tmp
+                    self._voice_folder, self._part_of = tmp, seq.seconds(p)[0]
                     files = self._make(cs.sequence_of(self.spec, seq.media), tmp, res)
                 self.on_progress("voice", 1.0)
                 used |= {os.path.basename(f) for f in files or []}
                 res.outputs.append(self.output)
                 done += p.n
         finally:
-            self.spec, self.output, self._voice_folder = whole, folder, None
+            self.spec, self.output, self._voice_folder, self._part_of = whole, folder, None, None
         if len(items) == len(seq.items) and used:
             self._tidy(used)
+        if self._music:
+            mr.tidy(self.video, self._row or [], self._began)
 
 
 def silence_file(folder: str, seconds: float) -> str:

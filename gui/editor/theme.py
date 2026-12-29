@@ -13,7 +13,7 @@ WARN_BG, WARN_TEXT = "#633806", "#fac775"
 BAD, REC = "#e24b4a", "#ff6b6b"
 # (fill, text) per track
 TRACK = {"clips": ("#085041", "#9fe1cb"), "overlay": ("#3c3489", "#cecbf6"),
-         "voice": ("#633806", "#fac775")}
+         "voice": ("#633806", "#fac775"), "music": ("#0c447c", "#b5d4f4")}
 
 
 def font(size: int = 12, bold: bool = False) -> ctk.CTkFont:
@@ -52,6 +52,13 @@ def choice(parent, values: list[str], command):
     return ctk.CTkSegmentedButton(parent, values=values, command=command, height=28, corner_radius=6, fg_color=LINE,
                                   selected_color=RAISED, selected_hover_color=RAISED, unselected_color=LINE,
                                   unselected_hover_color=HOVER, text_color=TEXT, font=font(12))
+
+
+def tick(parent, text: str, command):
+    """A box to tick. command(on)."""
+    box = ctk.CTkCheckBox(parent, text=text, height=24, checkbox_width=18, checkbox_height=18, corner_radius=4, border_width=1, border_color=MUTED,
+                          fg_color=ACCENT, hover_color=HOVER, text_color=TEXT, font=font(12), command=lambda: command(bool(box.get())))
+    return box
 
 
 def dropdown(parent, command):

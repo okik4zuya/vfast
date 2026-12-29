@@ -158,6 +158,11 @@ class TimelineView(ctk.CTkFrame):
             return None
         return next(k for k in range(len(self._first_row) - 1) if row < self._first_row[k + 1])
 
+    @property
+    def limit(self) -> float:
+        """Blocks can be dragged up to here; a subclass may show more than that."""
+        return self.vp.duration
+
     # ---- owner API -----------------------------------------------------------------------------
     def set_duration(self, duration: float):
         self.vp = self.vp.with_duration(duration)
@@ -373,7 +378,7 @@ class TimelineView(ctk.CTkFrame):
         return "sb_h_double_arrow" if it and (it.resizable or it.end is None) else ""
 
     def _snap(self, t: float, index: int) -> float:
-        targets = [0.0, self.vp.duration]              # the exact video end, not the nearest frame before it
+        targets = [0.0, self.limit]                    # the exact video end, not the nearest frame before it
         mark = self._drag["playhead"]                  # where it was at the press: during the drag it follows the block
         if mark is not None:
             targets.append(mark)
@@ -421,7 +426,7 @@ class TimelineView(ctk.CTkFrame):
             return
         d["moved"] = True
         dt = (event.x - d["x0"]) / self.vp.px_per_s
-        s, e = tg.drag(d["kind"], d["start"], d["end"], dt, self.vp.duration)
+        s, e = tg.drag(d["kind"], d["start"], d["end"], dt, self.limit)
         i = d["index"]
         if d["kind"] in ("body", "left"):
             snapped = self._snap(s, i)
@@ -429,10 +434,10 @@ class TimelineView(ctk.CTkFrame):
             s = snapped
             if d["kind"] == "body" and e is not None:
                 e += shift
-            s, e = tg.drag("body" if d["kind"] == "body" else "left", s, e, 0.0, self.vp.duration)
+            s, e = tg.drag("body" if d["kind"] == "body" else "left", s, e, 0.0, self.limit)
         else:
             e = self._snap(e, i) if e is not None else e
-            s, e = tg.drag("right", s, e, 0.0, self.vp.duration)
+            s, e = tg.drag("right", s, e, 0.0, self.limit)
         shown = e if d["kind"] == "right" else s
         if d["opened"] and e >= self.open_end - self.SNAP_PX / self.vp.px_per_s:
             e = None                                   # dragged back to the open end: still open-ended

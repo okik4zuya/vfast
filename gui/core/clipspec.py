@@ -5,7 +5,8 @@
      "clips":   [{"id": "v1", "file": "m1", "in": 12.0, "out": 40.5, "speed": 1.0}],      list order = order on the track
      "overlay": [{"id": "o1", "type": "blur", ..look.., "parts": [{"clip": "v1", "from": 14.0, "to": 20.0}]}],   = stacking
      "voice":   {.., "cues": [{.., "on": "v1", "at": 16.0}]},
-     "fast_audio": "mute" | "keep", "original": "mute" | "keep", "source": {fingerprint of the opened video}}
+     "fast_audio": "mute" | "keep", "original": "mute" | "keep", "source": {fingerprint of the opened video},
+     "music":   {..}}                                       the Music track, on final time: core/music.py
 
 - All times are seconds of the clip's FILE (core/sequence.py). A cue's length is final time.
 - m1 is the opened video, always the file beside this one: no path, its fingerprint is "source" (core/sidecar.py stamps it).
@@ -13,6 +14,8 @@
 - A part may reach outside its clip: the clip's edges hide the rest, pulling an edge out shows it again.
 - A cue without a clip ("on": null) keeps "file" + "at", and "lost" = the final second where it was. It is not heard.
 - "lead": true marks a copy made by "Copy to start"; "mute": true = the clip's own sound is not heard (a cue on it is).
+- "gain": dB of the clip's own sound, only there when not 0; "mute" wins. "hush": true beside "mute" = "Music first" muted it, so
+  "Background" may switch it on again; a clip the user muted has no "hush".
 
 Reading and converting is here; changing an edit is core/clipedit.py, rendering core/clip_render.py. No tkinter.
 """
@@ -24,6 +27,7 @@ import re
 from fractions import Fraction
 
 from core import editspec as v1
+from core import music as mu
 from core import voiceover as vo
 from core.editspec import Warn, overlay_problem, voice_home, work_dir  # noqa: F401  (the same in both versions)
 from core.overlay import effect_problem
@@ -36,8 +40,8 @@ SPEC_VERSION = 2
 MAIN = "m1"
 MAX_CLIPS = 2000
 SPEED_MIN, SPEED_MAX = 1.0, 8.0
-PREFIX = {"files": "m", "clips": "v", "overlay": "o", "voice": "c"}
-EDITABLE = ("files", "clips", "overlay", "voice", "fast_audio", "original")
+PREFIX = {"files": "m", "clips": "v", "overlay": "o", "voice": "c", "songs": mu.FILE_ID, "music": mu.ITEM_ID}
+EDITABLE = ("files", "clips", "overlay", "voice", "fast_audio", "original", "music")
 
 
 # ---- spec -----------------------------------------------------------------------------------------------------
@@ -47,7 +51,7 @@ def main_file() -> dict:
 
 def default_edit() -> dict:
     return {"version": SPEC_VERSION, "files": [main_file()], "clips": None, "overlay": [], "voice": v1.default_voice(),
-            "fast_audio": "mute", "original": "mute", "source": None}
+            "fast_audio": "mute", "original": "mute", "music": mu.default_music(), "source": None}
 
 
 def is_default_edit(spec: dict) -> bool:
@@ -106,8 +110,10 @@ def sanitize_edit(raw) -> tuple[dict, list[str]]:
                 warnings.append(f"clip {i + 1} left out: it cannot be used")
                 continue
             speed = min(max(number(r.get("speed")) or 1.0, SPEED_MIN), SPEED_MAX)
+            gain = min(max(number(r.get("gain")) or 0.0, mu.GAIN_MIN), mu.GAIN_MAX)
             clips.append({"id": r.get("id", ""), "file": r["file"], "in": a, "out": b, "speed": speed,
-                          **{k: True for k in ("lead", "mute") if r.get(k) is True}})
+                          **{k: True for k in ("lead", "mute") if r.get(k) is True}, **({"gain": gain} if gain else {}),
+                          **({"hush": True} if r.get("hush") is True and r.get("mute") is True else {})})
         if len(raw["clips"]) > MAX_CLIPS:
             warnings.append(f"only the first {MAX_CLIPS} clips are used")
         spec["clips"] = _ids(clips, "clips")
@@ -130,6 +136,8 @@ def sanitize_edit(raw) -> tuple[dict, list[str]]:
     for key in ("fast_audio", "original"):
         if raw.get(key) in ("mute", "keep"):
             spec[key] = raw[key]
+    spec["music"], warns = mu.sanitize(raw.get("music"))
+    warnings += warns
     spec["source"] = _source(raw)
     return spec, warnings
 
@@ -294,7 +302,8 @@ def clip_rows(spec: dict, main: Media) -> list[dict]:
 def sequence_of(spec: dict, media: dict[str, Media]) -> Sequence:
     """`media`: file id -> Media, for every file of the edit (core/clip_render.load_media). The project has the rate of m1."""
     main = media[MAIN]
-    return Sequence([Clip(r["id"], r["file"], r["in"], r["out"], r["speed"], r.get("mute", False)) for r in clip_rows(spec, main)], main.fps, media)
+    return Sequence([Clip(r["id"], r["file"], r["in"], r["out"], r["speed"], r.get("mute", False), r.get("gain", 0.0))
+                     for r in clip_rows(spec, main)], main.fps, media)
 
 
 # ---- overlays --------------------------------------------------------------------------------------------------------
@@ -407,6 +416,18 @@ def after_speech(spec: dict, seq: Sequence, end: float) -> float | None:
     return t if t < seq.length - 0.1 else None
 
 
+def song_state(video: str, music: dict) -> dict[str, str]:
+    """file id -> "missing" | "changed" of the songs that are not as they were (core/music.warnings_of)."""
+    out = {}
+    for f in music["files"]:
+        now, was = stamp(real_path(video, f)), f["source"]
+        if now is None:
+            out[f["id"]] = "missing"
+        elif was and (was["size"] != now[1] or abs(was["mtime"] - now[0] / 1e9) > 1.0):
+            out[f["id"]] = "changed"
+    return out
+
+
 def warnings_of(spec: dict, seq: Sequence, home: str, current: dict[str, dict] | None = None) -> list[Warn]:
     """`current`: file id -> fingerprint of the file as it is now. Times in Warn.value are final seconds."""
     out, called, current = [], names(spec, seq), current or {}
@@ -440,11 +461,35 @@ def warnings_of(spec: dict, seq: Sequence, home: str, current: dict[str, dict] |
         elif not visible(fx, seq):
             out.append(Warn("overlay_hidden", "overlay", fx["id"], f"{called['overlay', fx['id']]} lies in a part that is trimmed "
                                                                    "away: it will not be seen.", "Delete it"))
+    music = spec.get("music")
+    if mu.has_songs(music) and seq.items:
+        out += mu.warnings_of(music, seq.length, song_state(seq.media[MAIN].path, music))
     return out + _cue_warnings(spec, seq, home, called)
+
+
+def highlight_end(spec: dict, seq: Sequence, clip_id: str) -> float | None:
+    """Final second at which a copy made by "Copy to start" ends: with the clips after it as long as they follow one another in
+    the video itself too. None = it is no such copy."""
+    rows = spec["clips"] or []
+    k = next((k for k, c in enumerate(rows) if c["id"] == clip_id and c.get("lead")), None)
+    if k is None:
+        return None
+
+    def cut(a, b):
+        return (a["file"], round(a["out"], 3)), (b["file"], round(b["in"], 3))
+    own = [c for c in rows if not c.get("lead")]
+    cuts = {cut(a, b) for a, b in zip(own, own[1:])}
+    while k + 1 < len(rows):
+        end, start = cut(rows[k], rows[k + 1])
+        if end != start and (end, start) not in cuts:
+            break
+        k += 1
+    return seq.seconds(seq[rows[k]["id"]])[1]
 
 
 def _cue_warnings(spec: dict, seq: Sequence, home: str, called: dict) -> list[Warn]:
     out, voice = [], spec["voice"]
+    on = {c["id"]: c["on"] for c in voice["cues"]}
     recorded, placed = voice["engine"] == "recorded", []
     for c in voice["cues"]:
         name, s, state = called["voice", c["id"]], cue_start(c, seq), vo.clip_state(c, voice, home)
@@ -471,5 +516,7 @@ def _cue_warnings(spec: dict, seq: Sequence, home: str, called: dict) -> list[Wa
             to = to if to >= spoken else None
             out.append(Warn("cue_long", "voice", cid, f"{name} runs {end - seq.length:.1f} s past the end of the video: that part is "
                                                       "cut off.", "Start it earlier" if to is not None else "", (cid, to)))
+        elif (stop := highlight_end(spec, seq, on[cid])) is not None and end > stop + 0.05:
+            out.append(Warn("cue_over", "voice", cid, f"{name} goes on for {end - stop:.1f} s after its highlight, over the next clip."))
         spoken = max(spoken, end)
     return out

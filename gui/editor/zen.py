@@ -11,7 +11,9 @@ import customtkinter as ctk
 
 from editor import theme
 from editor.edit_timeline import focus_is_text
+from editor.inspector.bunch import BunchPage
 from editor.inspector.clip import ClipPage, ClipsPage
+from editor.inspector.music import SongPage, SongsPage
 from editor.inspector.overlay import OverlayPage
 from editor.inspector.project import ProjectPage
 from editor.inspector.voice import CuePage
@@ -21,7 +23,7 @@ LEAVE = 1.0               # s after the pointer has left the timeline while the 
 TICK_MS = 80
 ZONE = 90                 # px at the bottom that call the timeline
 GAP = 8
-BLOCK_PAGES = (ClipPage, ClipsPage, OverlayPage, CuePage)
+BLOCK_PAGES = (BunchPage, ClipPage, ClipsPage, OverlayPage, CuePage, SongPage, SongsPage)
 
 
 class Rules:

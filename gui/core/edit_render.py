@@ -129,17 +129,23 @@ def duck_expr(spans: list[tuple[float, float]]) -> str:
     return piecewise("t", points, "1")
 
 
-def sound_graph(total: float, rate: int, original: bool, voice: bool, spans=()) -> str | None:
-    """[0:a] original, [1:a] voice -> [out]; None = a video without any sound."""
+def sound_graph(total: float, rate: int, original: bool, voice: bool, spans=(), music: str = "") -> str | None:
+    """[0:a] original, [1:a] voice -> [out]; None = a video without any sound. `music`: the filters of the input after these two
+    ([2:a], or [1:a] without a voice); it brings its own volume, and there is always a limiter then."""
     fmt = f"aformat=sample_fmts=fltp:sample_rates={rate}:channel_layouts=stereo"
     end = f"apad=whole_dur={total:.6f},atrim=end={total:.6f}[out]"
-    parts = []
+    parts, more = [], voice or bool(music)
     if original:
         duck = f",asetnsamples=n=128:p=0,volume=eval=frame:volume='{duck_expr(list(spans))}'" if spans else ""
-        parts.append(f"[0:a]aresample={rate}:async=1:first_pts=0,{fmt}{duck}" + ("[orig]" if voice else f",{end}"))
+        parts.append(f"[0:a]aresample={rate}:async=1:first_pts=0,{fmt}{duck}" + ("[orig]" if more else f",{end}"))
     if voice:
-        parts.append(f"[1:a]{fmt}" + ("[voice]" if original else f",{end}"))
-    if original and voice:
+        parts.append(f"[1:a]{fmt}" + ("[voice]" if original or music else f",{end}"))
+    if music:
+        names = ["[orig]"] * original + ["[voice]"] * voice + ["[music]"]
+        parts.append(f"[{1 + voice}:a]{music},aresample={rate},{fmt}[music]")
+        mix = f"amix=inputs={len(names)}:duration=longest:dropout_transition=0:normalize=0," if len(names) > 1 else ""
+        parts.append(f"{''.join(names)}{mix}alimiter=limit=0.97:level=0:latency=1,{end}")
+    elif original and voice:
         limit = "" if spans else "alimiter=limit=0.97:level=0:latency=1,"      # both at once can get too loud
         parts.append(f"[orig][voice]amix=inputs=2:duration=longest:normalize=0,{limit}{end}")
     return ";\n".join(parts) or None

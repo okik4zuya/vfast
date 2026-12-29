@@ -31,6 +31,11 @@ class CuePlayer:
         self._go = threading.Event()
         self._back = True                # to the start of the cue when it ends
 
+    @property
+    def holds_volume(self) -> bool:
+        """The player's volume may be the 0 set here, also for a moment after the end."""
+        return self.active or (self._thread is not None and self._thread.is_alive())
+
     # ---- Tk thread ------------------------------------------------------------------------------------------------
     def play(self, cue_id: str, path: str, start: float, silent: bool):
         """start: player seconds; silent: the original sound is off."""

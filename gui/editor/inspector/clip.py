@@ -1,6 +1,7 @@
 """Page of a selected clip: the piece of its file it shows, and its speed. And of several clips."""
 import os
 
+from core import music as mu
 from core import voiceover as vo
 from core.clipspec import MAIN, SPEED_MAX, SPEED_MIN
 from core.cut import parse_time
@@ -19,6 +20,22 @@ def sound_of(model, ids: list[str]) -> str:
     """"" = some this way, some that."""
     kinds = {model.seq[i].clip.mute for i in ids}
     return "" if len(kinds) != 1 else "Mute" if True in kinds else "On"
+
+
+def gain_row(page: Page, ids):
+    """Volume (dB) of the clips ids(), under Sound; only seen while one of them is heard."""
+    def read():
+        kinds = {page.model.seq[i].clip.gain for i in ids() if i in page.model.seq}
+        return kinds.pop() if len(kinds) == 1 else None
+    return page.number("Volume (dB)", read, lambda x: page.model.set_gain(ids(), x), mu.GAIN_MIN, mu.GAIN_MAX)
+
+
+def show_gain(row, sound, on: bool):
+    """`sound`: what sound_row() gave."""
+    if on and not row.winfo_manager():
+        row.pack(fill="x", pady=2, after=sound.master)
+    elif not on:
+        row.pack_forget()
 
 
 class ClipPage(BlockPage):
@@ -41,6 +58,7 @@ class ClipPage(BlockPage):
         self.speed = theme.choice(self, self.SPEEDS, lambda v: self._set_speed(v))
         self.speed.pack(fill="x", pady=(2, 0))
         self.mute = sound_row(self, lambda: [self.row_id])
+        self.gain = gain_row(self, lambda: [self.row_id])
         self.quiet = theme.label(self, "Sound of all sped-up clips", muted=True)
         self.sound = theme.choice(self, ["Mute", "Keep"], lambda v: self.model.change(fast_audio=v.lower()))
         self.start = theme.button(self, "Copy to start", self.ws.copy_to_start, "soft")
@@ -90,6 +108,7 @@ class ClipPage(BlockPage):
         for w in (self.quiet, self.sound):
             w.pack_forget()
         self.mute.set(sound_of(m, [self.row_id]))
+        show_gain(self.gain, self.mute, not c.mute)
         if c.speed != 1 and not c.mute:
             self.quiet.pack(fill="x", pady=(10, 2), before=self.start)
             self.sound.pack(fill="x", before=self.start)
@@ -102,12 +121,15 @@ class ClipsPage(Page):
     def build(self):
         self.length = self.value("Length together")
         self.mute = sound_row(self, lambda: self.model.selected_clips)
+        self.gain = gain_row(self, lambda: self.model.selected_clips)
         self.text("Drag one of them to move them all. Shift+click adds a clip or takes it out.")
         theme.button(self, "Copy to start", self.ws.copy_to_start, "soft").pack(fill="x", pady=(10, 0))
         theme.button(self, "Delete clips", self.ws.delete_selected, "danger").pack(anchor="w", pady=(6, 0))
 
     def sync(self):
+        super().sync()
         m, ids = self.model, self.model.selected_clips
         self.title.configure(text=f"{len(ids)} clips")
         self.mute.set(sound_of(m, ids))
+        show_gain(self.gain, self.mute, sound_of(m, ids) != "Mute")
         self.length.configure(text=theme.clock(sum(b - a for i in ids for a, b in m.spans("clips", i))))

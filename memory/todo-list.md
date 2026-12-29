@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-29 04:34
+  updated: 2026-12-29 10:01
 ---
 
 # vfast — To-Do
@@ -193,3 +193,19 @@ metadata:
 - [x] Recorder: go on by itself after the screen was lost (UAC, lock), join at Stop, warn; exe rebuilt - see [[screen-record]]
 - [x] Recorder: user test with a real UAC prompt and Win+L during a recording - see [[screen-record]]
 - [ ] Rebuild vfast.exe / installer so the Screen Record panel has the fix too - see [[screen-record]]
+- [x] vfast Editor music: UI mockup shown to the user, layout written down - see [[vfast-editor-music]]
+- [x] vfast Editor music: phase A, preview trial (second player, sync, drift) - see [[vfast-editor-music]]
+- [ ] vfast Editor music: user listens to the phase A demo (gentle / loose) - see [[vfast-editor-music]]
+- [x] vfast Editor: Copy to start takes the cues along (small step before music phase B) - see [[vfast-editor-clips]]
+- [x] vfast Editor music: phase B, engine (uncommitted) - see [[vfast-editor-music]]
+- [ ] vfast Editor: click-test Copy to start with voice - see [[vfast-editor-clips]]
+- [x] vfast Editor music: phase C, window (uncommitted) - see [[vfast-editor-music]]
+- [ ] vfast Editor music: user click-test and listening of phase C (import, gestures, levels, ducking, halt behind sped-up clips, no music while recording) - see [[vfast-editor-music]]
+- [ ] vfast Editor phase D1: Styles (picture), Brighter with levels, fade, 0.5x button - see [[vfast-editor-music]]
+- [ ] vfast Editor phase D2: sound of the Styles (voice cleaned, loudness), replaces Denoise - see [[vfast-editor-music]]
+- [ ] vfast Editor music: phase E, zip - see [[vfast-editor-music]]
+- [ ] vfast Downloader phase 1 (engine; first the four tries: Stop with children, large playlist, update, Deno on 8 GB) - see [[vfast-downloader]]
+- [ ] vfast Downloader phases 2-4 (window, playlist / audio / history, icon + build) - see [[vfast-downloader]]
+- [ ] vfast suite: one build and one installer for Editor, Recorder, Downloader, after the Downloader - see [[vfast-suite]]
+- [ ] vfast Editor: "Audio only" at render, replaces Extract Audio (put off) - see [[vfast-suite]]
+- [ ] yt2s: its venv's yt-dlp (2025.1.26) fails on YouTube; raise the pins in yt2s/ and gui/ requirements - see [[vfast-downloader]]
