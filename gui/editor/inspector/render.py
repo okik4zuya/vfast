@@ -8,12 +8,15 @@ from core import clipspec as cs
 from core import music as mu
 from core import style as st
 from core.clip_render import each_folder, each_outputs
-from core.edit_render import log_file
+from core.edit_render import _base, log_file
+from core.formats import FORMATS
 from editor import rendered, theme, trouble
 from editor.inspector.base import WRAP, Page, WarningBox
 
 
-ONE, EACH = "One video", "Each clip as a file"
+ONE, ONE_SOUND, EACH = "One video", "One file", "Each clip as a file"
+SAYS = {"mp3": "192 kbit/s, encoded again.", "m4a": "AAC, 192 kbit/s, encoded again.", "wav": "16 bit, large files.",
+        "flac": "16 bit, without loss, about half as large as WAV."}
 
 
 def size_text(*paths: str) -> str:
@@ -38,8 +41,17 @@ class RenderPage(Page):
             return None
         return m.selected_clips if self.ws.only and m.selected_clips else m.all_clips
 
+    @property
+    def fmt(self) -> str:
+        job = self.ws.job
+        return self.ws.fmt if job.state in ("idle", "stopped") else job.fmt
+
+    @property
+    def picture(self) -> bool:
+        return FORMATS[self.fmt].picture
+
     def _outputs(self, clips: list[str], quality: str) -> list[str]:
-        files = each_outputs(self.model.video, self.model.seq, quality)
+        files = each_outputs(self.model.video, self.model.seq, quality, self.fmt)
         return [files[i] for i in clips if i in files]
 
     def _pick(self, **how):
@@ -56,6 +68,16 @@ class RenderPage(Page):
             f"{songs[0]}{f' {len(songs) - 1} more too.' if len(songs) > 1 else ''} Click it on the Music track to choose the file again or to "
             f"delete it{', or render without the music' if self.ws.each and len(m.seq.items) > 1 else ''}." if songs else "")
 
+    def _soundless(self, clips, music: bool) -> str:
+        """An audio file needs something to hear; one clip without it would stop the render of all."""
+        if self.picture or not self.model.seq.items:
+            return ""
+        names = self.model.soundless(clips or self.model.all_clips, music)
+        if clips is None:
+            return "" if len(names) < len(self.model.seq.items) else "There is no sound in this edit: nothing would be heard."
+        more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+        return f"There is no sound in {', '.join(names[:3])}{more}. Switch it on, or select only clips that have some." if names else ""
+
     def sync(self):
         m, job = self.model, self.ws.job
         left_out = tuple(w.message for w in m.warnings if w.kind in ("incomplete", "overlay_hidden", "cue_lost", "cue_hidden", "audio_missing", "audio_stale"))
@@ -65,13 +87,13 @@ class RenderPage(Page):
             return
         clips = self.clips if job.state in ("idle", "stopped") else job.clips
         music = clips is None or (self.ws.each_music if job.state in ("idle", "stopped") else job.music)
-        gone, shows = self._gone(music), m.spec if music else rendered.without_music(m.spec)
+        gone, shows = self._gone(music) or (self._soundless(clips, music) if job.state in ("idle", "stopped") else ""), m.spec if music else rendered.without_music(m.spec)
         files = () if job.running else self._states() if clips is None else \
             tuple(tuple(rendered.states(m.video, shows, self._outputs(clips, q))) for q in ("full", "draft"))
         if clips is not None and job.state in ("idle", "stopped"):
             left_out += tuple(cs.cues_cut(m.spec, m.seq, m.home, clips))
         state = (job.state, job.stopping, m.writable, gone, m.total, left_out, files, clips and tuple(clips), len(m.selected_clips), len(m.seq.items),
-                 music, mu.has_songs(m.spec["music"]), st.title(m.spec["style"]), m.own_styles, not job.running and self._style_is_new(clips))
+                 music, mu.has_songs(m.spec["music"]), self.fmt, st.title(m.spec["style"]), m.own_styles, not job.running and self._style_is_new(clips))
         if state == self._shown:
             return
         self._shown = state
@@ -85,12 +107,14 @@ class RenderPage(Page):
 
     def _style_is_new(self, clips) -> bool:
         """Another one than in the file that is there: then no picture of the last render can be used again."""
+        if not self.picture:
+            return False
         there = [self.ws.render_output()] if clips is None else self._outputs(clips, "full")
         was = next(filter(None, (rendered.last_style(self.model.video, p) for p in there)), None)
         return was is not None and not st.same_picture(was, self.model.spec["style"])
 
     def _tell_style(self):
-        text, own, new = self._shown[-3:]
+        text, own, new = self._shown[-3:] if self.picture else ("", 0, False)
         if text or own:
             self._pair("Style", (text or "None") + (f"\n{own} clip{'s have their' if own > 1 else ' has its'} own" if own else ""))
         if new:
@@ -126,13 +150,13 @@ class RenderPage(Page):
         return os.path.splitext(os.path.basename(self.ws.render_output()))[0]
 
     def _name_text(self) -> str:
-        return self.ws.render_name.removesuffix(".mp4") or self._plain_name()
+        return _base(self.ws.render_name) or self._plain_name()
 
     def _rename(self, text: str) -> str:
         """At every key. The page is not built anew: the field and the buttons stay."""
         ws = self.ws
         ws.render_name = ""
-        ws.render_name = "" if text.strip().lower().removesuffix(".mp4") == self._plain_name().lower() else text.strip()
+        ws.render_name = "" if _base(text).lower() == self._plain_name().lower() else text.strip()
         self._shown = (*self._shown[:6], self._states(), *self._shown[7:])
         self._tell_files()
         return ""
@@ -158,6 +182,8 @@ class RenderPage(Page):
         elif full != "none":
             self._note(("The file shows this edit already. " if full == "current" else "The file exists already. ") + "It will be replaced.",
                        parent=above)
+        if not self.picture:
+            return
         self._note({"none": "A draft is small and quick, to check the edit. It has its own file.", "unknown": "There is a draft already.",
                     "older": "The draft is older than the last edit.", "current": "The draft shows this edit.",
                     "foreign": f"Draft 480p replaces another file: {os.path.basename(self.ws.render_output('draft'))}"}[draft], parent=below)
@@ -169,16 +195,18 @@ class RenderPage(Page):
             self._note(f"Stopped. {self._finished()}", muted=False)
         clips = self.clips
         if len(m.seq.items) > 1:
-            pick = theme.choice(self.body, [ONE, EACH], lambda v: self._pick(each=v == EACH))
-            pick.set(ONE if clips is None else EACH)
+            one = ONE if self.picture else ONE_SOUND
+            pick = theme.choice(self.body, [one, EACH], lambda v: self._pick(each=v == EACH))
+            pick.set(one if clips is None else EACH)
             pick.pack(fill="x", pady=(0, 6))
+        self._formats()
         if clips is not None:
             self._idle_each(clips, left_out)
             return
-        was, now = theme.clock(m.source.duration), theme.clock(m.total)
+        was, now = self.clock(m.source.duration), self.clock(m.total)
         self._pair("Length", now if was == now else f"{was}  →  {now}")
         self._tell_style()
-        theme.label(self.row("File name", self.body), ".mp4", muted=True).pack(side="right")
+        theme.label(self.row("File name", self.body), FORMATS[self.fmt].ext, muted=True).pack(side="right")
         name = self.field(self.body, self._name_text, self._rename, WRAP, live=True)
         name.pack(fill="x", pady=(0, 4))
         name.entry.pack_configure(fill="x")
@@ -186,14 +214,23 @@ class RenderPage(Page):
             return
         above, below = (ctk.CTkFrame(self.body, fg_color="transparent", height=1) for _ in range(2))
         above.pack(fill="x")
-        self._buttons(("Start", self.ws.start_render, "main"), ("Draft 480p", lambda: self.ws.start_render("draft"), "soft"))
+        self._buttons(("Start", self.ws.start_render, "main"), *([("Draft 480p", lambda: self.ws.start_render("draft"), "soft")] if self.picture else []))
         below.pack(fill="x")
         self._about = above, below
         self._tell_files()
 
+    def _formats(self):
+        """An audio file cannot become a video."""
+        names = {f.upper(): f for f in FORMATS if not (self.model.audio and FORMATS[f].picture)}
+        pick = theme.choice(self.body, list(names), lambda v: self._pick(fmt=names[v]))
+        pick.set(self.fmt.upper())
+        pick.pack(fill="x", pady=(0, 2))
+        if self.fmt in SAYS:
+            theme.label(self.body, SAYS[self.fmt], muted=True, wrap=WRAP).pack(fill="x", pady=(0, 4))
+
     def _can_start(self, left_out) -> bool:
         m = self.model
-        problem = "This folder is read-only: the video cannot be written here." if not m.writable else \
+        problem = f"This folder is read-only: the {'video' if self.picture else 'file'} cannot be written here." if not m.writable else \
             "Everything is removed: there is nothing to render." if not m.seq.items else self._shown[3]
         if problem:
             WarningBox(self.body, problem).pack(fill="x", pady=6)
@@ -230,6 +267,9 @@ class RenderPage(Page):
         if old:
             one = old == 1
             self._note(f"{old} file{'' if one else 's'} of an earlier render belong{'s' if one else ''} to no clip now and stay{'s' if one else ''} in the folder.")
+        if not self.picture:
+            self._buttons(("Start", lambda: self.ws.start_render("full", clips), "main"))
+            return
         self._buttons(("Start", lambda: self.ws.start_render("full", clips), "main"),
                       ("Draft 480p", lambda: self.ws.start_render("draft", clips), "soft"))
         self._note("The drafts are older than the last edit." if "older" in draft else "Drafts are small and quick, and go into a folder of their own.")
@@ -242,13 +282,13 @@ class RenderPage(Page):
             there = os.listdir(each_folder(self.model.video))
         except OSError:
             return 0
-        return sum(bool(re.fullmatch(base + r"_\d{2,}\.mp4", n)) and n not in names for n in there)
+        return sum(bool(re.fullmatch(base + r"_\d{2,}" + re.escape(FORMATS[self.fmt].ext), n)) and n not in names for n in there)
 
     def _finished(self) -> str:
         """After Stop or an error: what there is."""
         res, clips = self.ws.job.result, self.ws.job.clips
         if clips is None or not res.outputs:
-            return "No video was written."
+            return f"No {'video' if self.picture else 'file'} was written."
         return f"{len(res.outputs)} of {len(clips)} files were finished."
 
     def _running(self, _):
@@ -256,7 +296,7 @@ class RenderPage(Page):
         self.title.configure(text=("Rendering" if full else "Rendering the draft") if clips is None else
                              f"Rendering {len(clips)} {'file' if full else 'draft'}{'s' if len(clips) > 1 else ''}")
         self._bars = {}
-        for step, name in (("picture", "1. Picture"), ("voice", "2. Sound")):
+        for step, name in (("picture", "1. Picture"), ("voice", "2. Sound")) if self.picture else (("voice", "Sound"),):
             r = self.row(name, self.body)
             text = theme.label(r)
             text.pack(side="right")

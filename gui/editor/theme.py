@@ -1,4 +1,5 @@
 """Look of vfast Editor (from the agreed mockup, memory `vfast-editor.md` > Style) and the few widgets every page uses."""
+import os
 import tkinter as tk
 from tkinter import font as tkfont
 
@@ -144,11 +145,28 @@ class Tip:
             self.window = None
 
 
-def clock(seconds: float) -> str:
-    """0:05.0 / 1:02:30.0"""
-    t = round(max(seconds, 0.0), 1)
+def short_name(path: str, most: int = 34) -> str:
+    """The name of a file for a message: a long one without its middle."""
+    name = os.path.basename(path)
+    return name if len(name) <= most else f"{name[:most - 13]}…{name[-12:]}"
+
+
+class Moving(ctk.CTkProgressBar):
+    """A bar that says "something is going on" as long as it is shown."""
+
+    def __init__(self, parent, **kw):
+        super().__init__(parent, height=4, corner_radius=0, fg_color=RAISED, progress_color=ACCENT, mode="indeterminate", **kw)
+
+    def destroy(self):
+        self.stop()                       # else its timer calls a widget that is gone
+        super().destroy()
+
+
+def clock(seconds: float, digits: int = 1) -> str:
+    """0:05.0 / 1:02:30.0; digits 2: 0:05.00"""
+    t = round(max(seconds, 0.0), digits)
     h, rest = divmod(int(t), 3600)
-    tail = f"{rest % 60:02d}.{round((t - int(t)) * 10)}"
+    tail = f"{rest % 60:02d}.{round((t - int(t)) * 10 ** digits):0{digits}d}"
     return f"{h}:{rest // 60:02d}:{tail}" if h else f"{rest // 60}:{tail}"
 
 

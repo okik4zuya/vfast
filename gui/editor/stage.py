@@ -24,6 +24,7 @@ class Stage(ctk.CTkFrame):
         self.embed = ClipEmbed(self)
         self.canvas = tk.Canvas(self, bg=theme.VIDEO_BG, highlightthickness=0)
         self.video_size = (16, 9)
+        self.sound = None                         # editor/sound_panel.py, instead of the picture of an audio project
         self.still = None
         self._effects, self._id, self._photo, self._drag, self._box = [], "", None, None, None
         self._area = (0, 0, 1, 1)                 # x, y, w, h of the picture on the canvas
@@ -38,12 +39,19 @@ class Stage(ctk.CTkFrame):
         self.video_size = (width, height)
         self.embed.set_aspect(width, height)
 
+    def show_sound(self, panel):
+        self.sound = panel
+        self.embed.place_forget()
+        panel.place(relx=0.5, rely=0.5, anchor="center")
+
     def _on_resize(self, event):
         if event.widget in (self, getattr(self, "_canvas", None)):
             self.embed.set_max_height(max(event.height, 40))
 
     def _show_player(self):
         self.canvas.place_forget()
+        if self.sound is not None:
+            return
         self.embed.place(relx=0.5, rely=0.5, anchor="center", relwidth=1)
 
     # ---- still frame ---------------------------------------------------------------------------------------

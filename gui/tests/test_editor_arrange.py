@@ -263,6 +263,27 @@ class SoundPicture(tem.InFolder):
             self.assertEqual(again.get(self.m), data)
             again.close()
 
+    def test_how_far_it_is(self):
+        go, signs, other = threading.Event(), [], replace(self.m, path="other")
+        w = waves.Waves(self.calls.append, lambda: signs.append("ready"), lambda: signs.append((w.making(self.m), w.making(other))))
+
+        def slow(path, running, tell):
+            if path == self.video:
+                tell(self.m.duration / 4)                                        # at once: nothing to say yet
+                time.sleep(0.4)
+                tell(self.m.duration / 2)
+                go.wait(5)
+            return b"abc"
+        with mock.patch("editor.waves.peaks", slow):
+            w.follow(self.video, [self.m, other], False)
+            self.assertIsNone(w.making(self.m))
+            self.until(lambda: signs)
+            self.assertEqual(signs, [(50, 0)])                                   # the other one waits
+            go.set()
+            self.until(lambda: signs.count("ready") == 2)
+        self.assertEqual((w.making(self.m), w.making(other), w.making(None)), (None, None, None))
+        w.close()
+
     def test_closing_stops_it(self):
         go, stopped = threading.Event(), []
 
@@ -274,7 +295,7 @@ class SoundPicture(tem.InFolder):
                 stopped.append(1)
                 go.set()
 
-        def slow(path, running):
+        def slow(path, running, tell):
             running(Proc())
             go.wait(5)
             return b""

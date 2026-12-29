@@ -67,7 +67,8 @@ class ClipPage(BlockPage):
         self.quiet = theme.label(self, "Sound of all sped-up clips", muted=True)
         self.sound = theme.choice(self, ["Mute", "Keep"], lambda v: self.model.change(fast_audio=v.lower()))
         self.own = OwnStyle(self, lambda: [self.row_id], "Style of this clip")
-        self.own.pack(fill="x")
+        if not self.model.audio:
+            self.own.pack(fill="x")
         self.start = theme.button(self, "Copy to start", self.ws.copy_to_start, "soft")
         self.start.pack(fill="x", pady=(14, 0))
         self.low = self.row()
@@ -110,8 +111,8 @@ class ClipPage(BlockPage):
         super().sync()
         m, c, span = self.model, self.clip, self.model.span("clips", self.row_id)
         self.file.configure(text=os.path.basename(m.media[c.file].path) + ("" if c.file == MAIN else "  (other file)"))
-        final = theme.clock(span[1] - span[0])
-        self.length.configure(text=final if c.speed == 1 else f"{theme.clock(c.end - c.start)}  →  {final}")
+        final = self.clock(span[1] - span[0])
+        self.length.configure(text=final if c.speed == 1 else f"{self.clock(c.end - c.start)}  →  {final}")
         now = f"{c.speed:g}x"
         self.speed.set(now if now in self.SPEEDS else "")
         self.sound.set(m.spec["fast_audio"].capitalize())
@@ -119,15 +120,16 @@ class ClipPage(BlockPage):
             w.pack_forget()
         self.mute.set(sound_of(m, [self.row_id]))
         show_gain(self.gain, self.mute, not c.mute)
-        if c.speed > 1 and not c.mute:
+        if c.speed > 1 and not c.mute and m.source.has_video:
             self.quiet.pack(fill="x", pady=(10, 2), before=self.own)
             self.sound.pack(fill="x", before=self.own)
         elif c.speed < 1:
             fps = float(m.media[c.file].fps)
             self.slow.configure(text="Slow, with its sound." + (
-                f" This file has {fps:.4g} pictures a second: movement can look jerky." if fps * c.speed < 0.9 * float(m.seq.fps) else ""))
+                f" This file has {fps:.4g} pictures a second: movement can look jerky." if not m.audio and fps * c.speed < 0.9 * float(m.seq.fps) else ""))
             self.slow.pack(fill="x", pady=(4, 0), after=self.speed)
-        self.own.sync()
+        if not m.audio:
+            self.own.sync()
         self.low.pack_configure(pady=(6, 0))
 
 
@@ -142,7 +144,8 @@ class ClipsPage(Page):
         self.mute = sound_row(self, lambda: self.model.selected_clips)
         self.gain = gain_row(self, lambda: self.model.selected_clips)
         self.own = OwnStyle(self, lambda: self.model.selected_clips, "Style of these clips")
-        self.own.pack(fill="x")
+        if not self.model.audio:
+            self.own.pack(fill="x")
         self.text("Drag one of them to move them all. Shift+click adds a clip or takes it out.")
         theme.button(self, "Copy to start", self.ws.copy_to_start, "soft").pack(fill="x", pady=(10, 0))
         theme.button(self, "Delete clips", self.ws.delete_selected, "danger").pack(anchor="w", pady=(6, 0))
@@ -159,8 +162,9 @@ class ClipsPage(Page):
         speeds = {m.seq[i].clip.speed for i in ids}
         now = f"{speeds.pop():g}x" if len(speeds) == 1 else ""
         self.speed.set(now if now in SPEEDS else "")
-        self.own.sync()
+        if not m.audio:
+            self.own.sync()
         self.title.configure(text=f"{len(ids)} clips")
         self.mute.set(sound_of(m, ids))
         show_gain(self.gain, self.mute, sound_of(m, ids) != "Mute")
-        self.length.configure(text=theme.clock(sum(b - a for i in ids for a, b in m.spans("clips", i))))
+        self.length.configure(text=self.clock(sum(b - a for i in ids for a, b in m.spans("clips", i))))

@@ -10,7 +10,7 @@ ROTATE = {0: "", 90: "transpose=1", 180: "hflip,vflip", 270: "transpose=2"}
 
 
 def row(seq: Sequence, folder: str) -> tuple[str, int]:
-    """(EDL, audio track); ("", 1) = no clips. A clip whose file is gone is black and silent. What that needs is made in
+    """(EDL, audio track); ("", 1) = no clips. A clip whose file is gone is black and silent (of an audio project only silent). What that needs is made in
     `folder`. The same text means: the player shows the right row already."""
     if not seq.items:
         return "", 1
@@ -18,7 +18,10 @@ def row(seq: Sequence, folder: str) -> tuple[str, int]:
     for p in seq.items:
         if seq.media[p.clip.file].missing:
             longest[p.clip.file] = max(longest.get(p.clip.file, 0.0), p.clip.end)
-    black = {k: Media(black_file(folder, t), t, 64, 36, fps=seq.fps) for k, t in longest.items()}
+    if seq.media[cs.MAIN].has_video:
+        black = {k: Media(black_file(folder, t), t, 64, 36, fps=seq.fps) for k, t in longest.items()}
+    else:
+        black = {k: Media(silence_file(folder, t), t, fps=seq.fps, has_audio=True, has_video=False) for k, t in longest.items()}
     line = joined(Sequence([replace(p.clip, speed=1.0) for p in seq.items], seq.fps, {**seq.media, **black}))
     quiet = silence_needed(line)
     return edl(line, silence_file(folder, quiet) if quiet else "")
@@ -66,4 +69,4 @@ def speeds(spec: dict, seq: Sequence) -> dict:
     fade = st.fade_frames(spec["style"], seq.frames, seq.fps) / fps
     return {"segs": [[round(p.player, 6), round(p.player + p.length, 6), p.clip.speed, round(p.out / fps, 6),
                       *([p.clip.mute, p.clip.gain] if p.clip.gain else [True] if p.clip.mute else [])] for p in seq.items],
-            "length": round(seq.length, 6), "audio": spec["fast_audio"], **({"fade": round(fade, 6)} if fade else {})}
+            "length": round(seq.length, 6), "audio": cs.fast_sound(spec, seq.media[cs.MAIN]), **({"fade": round(fade, 6)} if fade else {})}

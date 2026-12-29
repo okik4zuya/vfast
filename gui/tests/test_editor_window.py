@@ -70,7 +70,7 @@ class WindowBase(unittest.TestCase):
                   mock.patch("core.voiceover.urllib_transport", no_network),
                   mock.patch("editor.recording.list_microphones", lambda: list(self.MICS)),
                   mock.patch("editor.cue_player._popen", side_effect=OSError("not in this test")),
-                  mock.patch("editor.waves.peaks", lambda path, running=None: self.sound(path)),
+                  mock.patch("editor.waves.peaks", lambda path, running=None, tell=None: self.sound(path)),
                   mock.patch("editor.window.open_media", lambda path: {"m1": self.probe(path)}),
                   mock.patch("editor.workspace.grab_final", lambda seq, t: Image.new("RGB", (640, 360), "gray")),
                   mock.patch(embed + "load", lambda s, path, **kw: self.loads.append((path, kw))),
@@ -848,7 +848,7 @@ class SavingAndRendering(WindowBase):
 
     def test_menu(self):
         labels = [self.ws.menu.entrycget(i, "label") for i in range(self.ws.menu.index("end") + 1)]
-        self.assertEqual(labels, ["Open video…", "Open file location", "Script", "Settings", "Zen mode", "Keyboard shortcuts", "About"])
+        self.assertEqual(labels, ["Open…", "Open file location", "Script", "Settings", "Zen mode", "Keyboard shortcuts", "About"])
         self.ws.menu.invoke(6)
         self.pump()
         self.assertIn("vfast Editor 0.1.0", self.text())

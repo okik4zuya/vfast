@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T1
   created: 2026-12-29 09:41
-  updated: 2026-12-29 10:01
+  updated: 2026-12-29 15:41
 ---
 
 # vfast suite
@@ -25,7 +25,7 @@ Its source stays until the gaps below are closed. **`gui/core/` is shared with t
 | Screen Record | vfast Recorder [[recorder-launcher]] |
 | Download | vfast Downloader [[vfast-downloader]] |
 | Denoise (sound of a video) | Editor phase D2: inside the Styles |
-| **Extract Audio** | put off: "Audio only" at render in the Editor |
+| **Extract Audio** | Editor phase AU1 (engine, built) / AU2 (window, open): audio formats at render - [[vfast-editor-audio]] |
 
 The table goes by the panels and the Editor's modules and notes, not by a test of each option.
 
@@ -50,5 +50,6 @@ vfast/
 3. Close the gaps of vfast.exe (Editor phases D1 and D2, "Audio only"), then retire it.
 
 ## Change log
+- 2026-12-29 14:33: Extract Audio points to [[vfast-editor-audio]].
 - 2026-12-29 10:01: Table follows the new phase D.
 - 2026-12-29 09:41: Created (plan only).

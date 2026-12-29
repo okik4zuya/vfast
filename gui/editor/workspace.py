@@ -16,6 +16,7 @@ from core import style as st
 from core.clip_render import _full_range, probe_media
 from core.edit_render import RenderError, name_problem, named_output
 from core.live_overlay import LiveOverlay
+from core.media import SOUND_EXTS, is_audio
 from core.overlay_assets import effect_size, image_size
 from core.play import play
 from core.sidecar import sidecar_path
@@ -37,7 +38,8 @@ from editor.watch import Watch
 from editor.waves import Waves
 
 VIDEOS = [("Videos", "*.mp4 *.mkv *.mov *.m4v *.webm *.avi"), ("All files", "*.*")]
-SONGS = [("Music", "*.mp3 *.m4a *.aac *.wav *.flac *.ogg *.opus"), ("All files", "*.*")]
+SONGS = [("Music", " ".join(f"*{x}" for x in SOUND_EXTS)), ("All files", "*.*")]
+AUDIO = [("Audio", SONGS[0][1]), SONGS[1]]
 IMAGES = [("Images", "*.png *.jpg *.jpeg *.webp *.bmp"), ("All files", "*.*")]
 PUSH_MS = 120             # the preview follows a change this fast
 TYPING_S = 2.0            # s without a change before a change from outside is shown to someone who is typing
@@ -51,14 +53,19 @@ def by_name(paths) -> list[str]:
     return sorted((os.path.normpath(p) for p in paths or ()), key=key)
 
 
-def read_videos(paths: list[str]) -> tuple[list, list[str]]:
-    """(what can be used, "name: why not" of the others). Slow: in a thread."""
+def read_files(paths: list[str], audio: bool = False) -> tuple[list, list[str]]:
+    """(what can be used as clips, "name: why not" of the others). Slow: in a thread. `audio`: for an audio project; it takes only audio
+    files, a video project only videos."""
     good, bad = [], []
     for path in paths:
+        name = os.path.basename(path)
+        if is_audio(path) != audio:
+            bad.append(f"{name} was not added: it is no audio file." if audio else f"{name} is an audio file: “Audio…” puts it under the video.")
+            continue
         try:
             good.append(probe_media(path))
         except RenderError as exc:
-            bad.append(f"{os.path.basename(path)} cannot be used: {trouble.explain(exc)}")
+            bad.append(f"{name} cannot be used: {trouble.explain(exc)}")
     return good, bad
 
 
@@ -82,23 +89,26 @@ def went_to_start(res: ce.Change, begun: int = 0) -> str:
 
 
 class Workspace(Layout):
-    def __init__(self, parent, model, post, on_open):
-        """post(fn): run fn on the Tk thread; on_open(): the user wants another video."""
+    def __init__(self, parent, model, post, on_open, formats=None):
+        """post(fn): run fn on the Tk thread; on_open(): the user wants another video. `formats`: see `fmt`."""
         self.post, self.open_other = post, on_open
         self.t = 0.0                          # where the playhead is
         self._still_wish = 0                  # number of the newest wish for a still frame
         self._push_job = self._load_job = self._voice_job = None
         self._row = self._graph = self._speeds = None     # what the player has
         self._seq = model.seq                 # the clips `t` belongs to
+        self._reading = 0                     # number of the newest look into other files
         self._stepped = 0.0                   # when the last frame step was made
         self.playing = False                  # what the player says
-        self.each = self.only = False         # Render page: a file per clip; only of the selected ones
+        self.each, self.only = model.audio, False     # Render page: a file per clip; only of the selected ones
+        self._formats = {False: "mp4", True: "mp3"} if formats is None else formats      # the window's: it stays for the next file
         self.each_music = True                # and with the music that lies under it
         self.render_name = ""                 # what was typed there; "" = the usual name
         self.pictures = Pictures(post, lambda seq, t: grab_final(seq, t))
         super().__init__(parent, model, RenderJob(post, self._render_changed))
         self.live = LiveOverlay()
         self.embed = self.stage.embed
+        self.embed.picture = not model.audio
         self.embed.on_playing = lambda on: post(lambda: self._playing(on))
         self.stage.on_drag = self._look
         self.player = TimelinePlayer(self.embed, self.after, self.after_cancel, self._player_at,
@@ -108,8 +118,8 @@ class Workspace(Layout):
         self.cue_player = CuePlayer(self.embed, post, self._voice_changed)
         self.rec = Recording(model, post, self.after, self.after_cancel, self.cue_player, self._voice_changed)
         self.rec.on_lost = lambda: self.mics.want(again=True)
-        self.waves = Waves(post, self.timeline.wave_ready)
-        self.timeline.wave = self.waves.get
+        self.waves = Waves(post, self.timeline.wave_ready, self.timeline.wave_progress)
+        self.timeline.wave, self.timeline.making = self.waves.get, self.waves.making
         self.loudness = Loudness(post, model.measured, self._push_soon)
         self.music = MusicPlayer(self.embed, post, lambda text: self.toast(self.explain(text)), lambda: self.rec.busy,
                                  lambda: self.cue_player.holds_volume)
@@ -127,6 +137,15 @@ class Workspace(Layout):
         self.watch = Watch(post, self.after, self.after_cancel, self._files, self._files_changed,
                            sidecar_path(src.path, cs.EDIT), self._look_outside)
 
+    @property
+    def fmt(self) -> str:
+        """What is written (core/formats.py), remembered for audio projects and for videos."""
+        return self._formats[self.model.audio]
+
+    @fmt.setter
+    def fmt(self, name: str):
+        self._formats[self.model.audio] = name
+
     # ---- player ----------------------------------------------------------------------------------------------
     def _load_player(self):
         self._load_job = None
@@ -138,12 +157,14 @@ class Workspace(Layout):
             return
         self._push()
         self.player.start()
-        self.embed.surface.focus_set()
+        (self.winfo_toplevel() if self.sound else self.embed.surface).focus_set()
 
     def _playing(self, on: bool):
         self.playing = on and bool(self.model.seq.items)
         if self.zen:
             self.zen.playing(self.playing)
+        if self.sound:
+            self.sound.playing(self.playing)
 
     def _look(self):
         if self.zen:
@@ -184,7 +205,7 @@ class Workspace(Layout):
 
     def _make_graph(self) -> str:
         m = self.model
-        if not m.seq.items:
+        if not m.seq.items or m.audio:
             return ""
         under = preview.under(m.spec, m.seq)
         try:
@@ -481,17 +502,22 @@ class Workspace(Layout):
     def add_video(self, end: bool = False):
         """The whole of other files at the playhead (or behind everything), in the order of their names; they are trimmed there
         like every clip."""
-        paths = by_name(filedialog.askopenfilenames(parent=self.winfo_toplevel(), title="Add videos", filetypes=VIDEOS))
+        audio = self.model.audio
+        if self._still_reading():
+            return
+        paths = by_name(filedialog.askopenfilenames(parent=self.winfo_toplevel(), title="Add audio" if audio else "Add videos",
+                                                    filetypes=AUDIO if audio else VIDEOS))
         if paths:
-            self._read(lambda: read_videos(paths), lambda found: self._insert(*found, end))
+            self._read(paths, lambda some: read_files(some, audio), lambda good, bad: self._insert(good, bad, end))
 
     def _insert(self, ms, bad, end: bool):
         def do(t):
             res = self.model.insert(ms, t)
             if res.changed:
                 self.seek(self.model.span("clips", res.ids[0])[0])
+                added = f"{theme.short_name(ms[0].path)} added" if len(ms) == 1 else f"{len(ms)} {'audio files' if self.model.audio else 'videos'} added"
                 quiet = [os.path.basename(m.path) for m in ms if not m.has_audio]
-                self.toast(" ".join([*bad[:1], *([f"{quiet[0]} has no sound."] if len(quiet) == 1 else
+                self.toast(" ".join([*bad[:1], f"{added} at {theme.clock(self.model.span('clips', res.ids[0])[0])}.", *([f"{quiet[0]} has no sound."] if len(quiet) == 1 else
                                                  [f"{len(quiet)} of them have no sound."] if quiet else [])]))
             else:
                 self.toast("There are too many clips.")
@@ -504,13 +530,14 @@ class Workspace(Layout):
     # ---- songs ------------------------------------------------------------------------------------------------------
     def add_audio(self):
         """Songs behind the others, in the order of their names."""
+        if self._still_reading():
+            return
         if not self.model.seq.items:
             self.toast("There is no clip to put music under.")
             return
         paths = by_name(filedialog.askopenfilenames(parent=self.winfo_toplevel(), title="Add songs", filetypes=SONGS))
         if paths:
-            self.toast(f"Reading {len(paths)} song{'s' if len(paths) > 1 else ''}…")
-            self._read(lambda: read_songs(paths), lambda found: self._songs_read(*found))
+            self._read(paths, read_songs, self._songs_read)
 
     def _songs_read(self, songs: list[dict], bad: list[str]):
         m = self.model
@@ -534,8 +561,8 @@ class Workspace(Layout):
 
     def _read_song(self, file_id: str, path: str):
         """Another file for a song, or the same one that changed."""
-        self._read(lambda: read_songs([path]),
-                   lambda found: self.model.relink_song(file_id, found[0][0]) if found[0] else self.toast(found[1][0]))
+        if not self._still_reading():
+            self._read([path], read_songs, lambda good, bad: self.model.relink_song(file_id, good[0]) if good else self.toast(bad[0]))
 
     def join(self, ms, bad):
         """Files opened together with this one stand behind it, unless it has an edit already: opening it again must not add
@@ -543,12 +570,12 @@ class Workspace(Layout):
         m, n = self.model, len(ms) + len(bad)
         if not cs.is_default_edit(m.spec):
             m.notices.append(f"{os.path.basename(m.video)} was edited before, so the other {'file was' if n == 1 else f'{n} files were'} not "
-                             "added. “Add videos at the end…” does that.")
+                             f"added. “Add {'audio' if m.audio else 'videos'} at the end…” does that.")
         else:
             m.notices += bad
             if ms and m.insert(ms, m.total).changed:
                 m.select(None)
-                self.toast(f"{len(ms) + 1} videos, one after another. Size and frame rate are those of {os.path.basename(m.video)}.")
+                self.toast(f"{len(ms) + 1} audio files, one after another." if m.audio else f"{len(ms) + 1} videos, one after another. Size and frame rate are those of {os.path.basename(m.video)}.")
         self.page.sync()
 
     def undo(self):
@@ -684,18 +711,47 @@ class Workspace(Layout):
 
     def _ask_video(self, title: str, use):
         """use(media) when the file can be read; that is found out in a thread."""
-        path = filedialog.askopenfilename(parent=self.winfo_toplevel(), title=title, filetypes=VIDEOS)
+        audio = self.model.audio
+        if self._still_reading():
+            return
+        path = filedialog.askopenfilename(parent=self.winfo_toplevel(), title=title, filetypes=AUDIO if audio else VIDEOS)
         if path:
-            self._read(lambda: read_videos([os.path.normpath(path)]),
-                       lambda found: use(found[0][0]) if found[0] else self.toast(found[1][0]))
+            self._read([os.path.normpath(path)], lambda some: read_files(some, audio),
+                       lambda good, bad: use(good[0]) if good else self.toast(bad[0]))
 
-    def _read(self, look, use):
-        """use(look()): look in a thread, use here, if the same video is still open."""
-        video = self.model.video
+    def _still_reading(self) -> bool:
+        if "add" in self._waits:
+            self.toast("One moment: the files chosen before are still being read.")
+        return "add" in self._waits
+
+    def _read(self, paths: list[str], look, use):
+        """use(good, bad) with what look([path]) gives for all of them: look in a thread, use here, if the same video is still open.
+        Meanwhile it is shown which file is being read."""
+        self._reading += 1
+        n = self._reading
+
+        def show(i):
+            if n == self._reading:
+                self.wait_for("add", f"Reading {theme.short_name(paths[i])}…" + (f"  ({i + 1} of {len(paths)})" if len(paths) > 1 else ""))
+
+        def done(good, bad):
+            if n == self._reading:
+                self.wait_for("add")
+                use(good, bad)
 
         def work():
-            found = look()
-            self.post(lambda: use(found) if self.model.video == video else None)
+            good, bad = [], []
+            for i, path in enumerate(paths):
+                if i:
+                    self.post(lambda i=i: show(i))
+                try:
+                    some, not_these = look([path])
+                except Exception as exc:                     # noqa: BLE001 - never stay on "Reading"
+                    some, not_these = [], [f"{os.path.basename(path)} cannot be used: {str(exc) or type(exc).__name__}"]
+                good, bad = good + some, bad + not_these
+            self.post(lambda: done(good, bad))
+        show(0)
+        self.update_idletasks()                              # seen at once, also when the dialog has just closed
         threading.Thread(target=work, daemon=True).start()
 
     def discard(self, w):
@@ -839,7 +895,7 @@ class Workspace(Layout):
 
     # ---- render -----------------------------------------------------------------------------------------------------------
     def render_output(self, quality: str = "full") -> str:
-        return named_output(self.model.video, self.render_name, quality)
+        return named_output(self.model.video, self.render_name, quality, self.fmt)
 
     def render_name_problem(self) -> str:
         """Why the typed name cannot be used. A file of this edit is never written over."""
@@ -847,7 +903,7 @@ class Workspace(Layout):
             return os.path.normcase(os.path.abspath(path))
         used = {key(p) for p in (self.model.video, *(x.path for x in self.model.media.values()))}
         return name_problem(self.render_name) or (
-            "This is the name of a video that is used in the edit. Choose another one."
+            f"This is the name of {'an audio file' if self.model.audio else 'a video'} that is used in the edit. Choose another one."
             if {key(self.render_output(q)) for q in ("full", "draft")} & used else "")
 
     def start_render(self, quality: str = "full", clips: list[str] | None = None):
@@ -861,7 +917,7 @@ class Workspace(Layout):
             return
         self.model.save_now()
         self.job.start(self.model.video, self.model.spec, quality, clips, self.render_output(quality) if self.render_name else "",
-                       self.each_music)
+                       self.each_music, self.fmt)
 
     def _render_changed(self):
         self.page.sync() if self.showing_render else None
@@ -895,11 +951,11 @@ class Workspace(Layout):
             return False
         self.rec.settle()
         if self.job.running:
-            if not messagebox.askyesno("Rendering", "The video is still being rendered. Stop it?", parent=top):
+            if not messagebox.askyesno("Rendering", f"The {self.model.thing} is still being rendered. Stop it?", parent=top):
                 return False
             self.job.stop_and_wait()
         if not self.model.save_now():
-            return messagebox.askyesno("Not saved", "The last changes could not be saved beside the video. Leave anyway "
+            return messagebox.askyesno("Not saved", f"The last changes could not be saved beside the {self.model.thing}. Leave anyway "
                                                     "and lose them?", icon="warning", parent=top)
         return True
 
@@ -909,6 +965,7 @@ class Workspace(Layout):
             self.zen.close()
         self.zen_tip.hide()
         self._still_wish += 1
+        self._reading += 1
         for job in (self._push_job, self._load_job, self._toast_job, self._voice_job):
             if job is not None:
                 self.after_cancel(job)

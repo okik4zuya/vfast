@@ -20,6 +20,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable
 
+from core.media import is_audio
+
 SOURCE_KEYS = ("size", "mtime", "duration", "width", "height")
 
 
@@ -42,8 +44,14 @@ class Issue:
     index: int = -1  # row/effect index the issue is about, when relevant
 
 
+def stem(path: str) -> str:
+    """What the names of an edit's own files begin with. An audio file keeps its extension: talk.mp4 and talk.mp3 often lie side by
+    side, and one edit must not overwrite the other."""
+    return path if is_audio(path) else os.path.splitext(path)[0]
+
+
 def sidecar_path(video: str, schema: Schema) -> str:
-    return os.path.splitext(video)[0] + schema.suffix
+    return stem(video) + schema.suffix
 
 
 def fingerprint(video: str, duration: float, width: int, height: int) -> dict | None:

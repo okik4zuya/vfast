@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T1
   created: 2026-12-24 08:29
-  updated: 2026-12-29 04:46
+  updated: 2026-12-29 14:33
 ---
 
 # vfast Editor - merge, split into files, mute, add audio
@@ -50,6 +50,7 @@ Phase numbers are not given yet.
   an unmuted clip) and the preview (`vfast_clips.lua` mutes sped-up clips already). Everything muted and no cue: decide between no audio track and a silent one.
 
 ## Change log
+- 2026-12-29 14:33: Audio files as projects and as results have their own plan, [[vfast-editor-audio]].
 - 2026-12-29 04:46: M6 now has its own plan, [[vfast-editor-music]].
 - 2026-12-24 10:36: Zen mode in the order marked as built.
 - 2026-12-24 09:43: Tried and committed by the user (cd6e324).

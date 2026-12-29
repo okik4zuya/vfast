@@ -1,6 +1,6 @@
 @echo off
-:: Puts a "vfast Editor" shortcut on the Desktop, and "Edit with vfast Editor" in Explorer's right-click menu of videos.
-:: Only for this Windows user, no administrator needed; the program that opens videos on a double click stays as it is.
+:: Puts a "vfast Editor" shortcut on the Desktop, and "Edit with vfast Editor" in Explorer's right-click menu of videos and audio files.
+:: Only for this Windows user, no administrator needed; the program that opens them on a double click stays as it is.
 :: Moved the folder? Run this again. Undo: unregister.bat
 setlocal DisableDelayedExpansion
 set "EXE=%~dp0vfast-editor.exe"
@@ -20,7 +20,7 @@ if errorlevel 1 (
     echo Desktop: "vfast Editor" is there.
 )
 
-for %%X in (mp4 mkv mov m4v webm avi) do (
+for %%X in (mp4 mkv mov m4v webm avi mp3 m4a aac wav flac ogg opus) do (
     set "KEY=HKCU\Software\Classes\SystemFileAssociations\.%%X\shell\vfastEditor"
     "%REG%" add "!KEY!" /ve /d "Edit with vfast Editor" /f >nul || set FAILED=1
     "%REG%" add "!KEY!" /v Icon /d "\"!EXE!\"" /f >nul || set FAILED=1
@@ -29,7 +29,7 @@ for %%X in (mp4 mkv mov m4v webm avi) do (
 if defined FAILED (
     echo The right-click menu could not be written completely, see above.
 ) else (
-    echo Right-click a video: "Edit with vfast Editor" is there ^(Windows 11: under "Show more options"^).
+    echo Right-click a video or audio file: "Edit with vfast Editor" is there ^(Windows 11: under "Show more options"^).
 )
 
 :end

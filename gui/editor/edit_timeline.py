@@ -23,7 +23,7 @@ from typing import Callable, Optional
 
 from core import music as mu
 from core import timeline_geom as tg
-from core.clipspec import MAIN
+from core.clipspec import MAIN, fast_sound
 from editor import theme
 from core.style import NONE, STYLES
 from editor.geometry import cuts, stack_rows
@@ -31,6 +31,7 @@ from editor.model import ROWS, EditModel, Strip
 from editor.waves import RATE
 from widgets.timeline_view import FONT, LABEL_FONT, TimelineView
 
+TALL, LOW = 180, 56        # px: the clips of an audio project, whose waveform is the main thing; by the height of the window
 NAMES = {"clips": "Video", "overlay": "Overlay", "voice": "Voice", "music": "Music"}
 
 
@@ -74,6 +75,8 @@ class EditTimeline(TimelineView):
     def __init__(self, parent, model: EditModel, on_seek: Callable[[float, bool], None],
                  on_add: Callable[[str, float], None]):
         self.model, self._add = model, on_add
+        if model.audio:
+            self.LANE_H, self.WAVE = 96, "#2ea98a"
         self._waiting = False                 # the model changed while a block was being dragged
         self._moves, self._still_job = 0, None
         self._trim = None                     # (edge, file time) while the edge of a clip is dragged
@@ -81,7 +84,9 @@ class EditTimeline(TimelineView):
         self._hold = False                    # this press is on one of several selected clips
         self._at, self._scroll_job = None, None
         self.wave = lambda media: b""         # editor/waves.py: the sound of a file
+        self.making = lambda media: None      # percent of it that is done while it is being made, else None
         self.on_name = lambda track: None     # a click on the name of the Music track
+        self.on_playhead = lambda t: None     # it was drawn at another moment
         self.on_tail = lambda there: None     # music behind the end of the video: there is some now, or no more
         self._tail = False
         self._tracks: tuple[str, ...] = model.tracks
@@ -89,7 +94,7 @@ class EditTimeline(TimelineView):
         super().__init__(parent, model.reach, on_select=self._picked, on_seek=on_seek, on_edit=self._edited,
                          on_add_track=self._add_there, click="point")
         self.canvas.configure(bg=theme.BG)
-        self.set_tracks([NAMES[t] for t in self._tracks], 3)
+        self.set_tracks([self.track_name(t) for t in self._tracks], 3)
         self._gutter.configure(bg=theme.BG)
         self._gutter.bind("<Button-1>", self._on_gutter)
         self._gutter.bind("<Motion>", lambda e: self._gutter.configure(cursor="hand2" if self._name_at(e.y) else ""))
@@ -100,6 +105,17 @@ class EditTimeline(TimelineView):
             self._still_job = None
         self._stop_scroll()
         super().destroy()
+
+    def track_name(self, track: str) -> str:
+        return "Audio" if track == "clips" and self.model.audio else NAMES[track]
+
+    def fit_height(self, window: float):
+        """`window`: its height without scaling. Only an audio project uses it: the more room, the taller the waveform."""
+        lane = round(min(max(LOW + (window - 520) * 0.35, LOW), TALL) / 4) * 4
+        if self.model.audio and lane != self.LANE_H and self._drag is None:
+            self.LANE_H = lane
+            self._relayout()
+            self.redraw()
 
     # ---- model -> view -----------------------------------------------------------------------------------
     def refresh(self):
@@ -117,7 +133,7 @@ class EditTimeline(TimelineView):
         self._strips = {}
         if m.tracks != self._tracks:                    # Music comes and goes
             self._tracks = m.tracks
-            self.tracks = [NAMES[t] for t in m.tracks]
+            self.tracks = [self.track_name(t) for t in m.tracks]
         for k, track in enumerate(self._tracks):
             if track in ROWS:
                 rows = {r["id"]: r for r in m.rows(track)}
@@ -142,6 +158,8 @@ class EditTimeline(TimelineView):
 
     def _rows(self) -> tuple[list[int], list[int]]:
         rows, first = super()._rows()
+        if "overlay" not in self._tracks:
+            return rows, first
         k = self._tracks.index("overlay")
         spans: dict = {}
         for it in self.items:                       # in stacking order; one with a gap has several blocks
@@ -201,6 +219,8 @@ class EditTimeline(TimelineView):
                 self.after_cancel(self._still_job)
             self._still_job = self.after(self.STILL_MS, self._stands_still)
         super().set_playhead(t, follow)
+        if t is not None:
+            self.on_playhead(t)
 
     def _stands_still(self):
         self._still_job, self._moves = None, 0
@@ -212,6 +232,32 @@ class EditTimeline(TimelineView):
             self.redraw()
         else:
             self._waiting = True
+
+    def wave_progress(self):
+        """Only the texts "Waveform 40%" anew."""
+        if self._drag is None:
+            self.canvas.delete("making")
+            for i in self._strips:
+                self._draw_making(i)
+
+    def _draw_making(self, i: int):
+        """On a block whose waveform is still being made: how far it is."""
+        it, vp = self.items[i], self.vp
+        if it.key[0] not in ROWS or not vp.visible(it.start, it.end):
+            return
+        file = self._strips[i].file
+        done = self.making(self.model.song_file(file) if it.key[0] == "music" else self.model.media.get(file))
+        if done is None:
+            return
+        left, right = max(vp.x_of(it.start), tg.PAD), min(vp.x_of(it.end), vp.width - tg.PAD)
+        tag, audio = f"item{i}", self.model.audio       # there is room in the middle; else it stands behind the name
+        y = self._lane_y0() + self.lanes[i] * self.LANE_H + self.LANE_H / 2
+        item = self.canvas.create_text((left + right) / 2 if audio else right - 8, y + (8 if audio else 0), text=f"Waveform {done}%",
+                                       anchor="center" if audio else "e", fill=theme.TRACK[it.key[0]][1], font=FONT, tags=("making", tag))
+        box, name = self.canvas.bbox(item), [x for x in self.canvas.find_withtag(tag) if "label" in self.canvas.gettags(x)]
+        start = self.canvas.bbox(name[0])[2] + 8 if name and not audio else left + 4
+        if box[0] < start or box[2] > right:
+            self.canvas.delete(item)
 
     def redraw(self):
         super().redraw()
@@ -276,7 +322,7 @@ class EditTimeline(TimelineView):
             if s.id not in m.seq:
                 return
             clip = m.seq[s.id].clip
-            if clip.mute or (clip.speed > 1 and m.spec["fast_audio"] == "mute"):
+            if clip.mute or (clip.speed > 1 and fast_sound(m.spec, m.source) == "mute"):
                 return
             data, gain, color = self.wave(m.media.get(clip.file)), clip.gain, self.WAVE
         if not data:
@@ -308,7 +354,10 @@ class EditTimeline(TimelineView):
             y = self._lane_y0() + self._first_row[k] * self.LANE_H + self.LANE_H / 2
             fill, ink = theme.TRACK[track]
             icon = {"tags": "icon", "fill": ink, "outline": ""}
-            if track == "clips":                        # two pieces of film, a frame, a microphone: drawn, no icon font needed
+            if track == "clips" and self.model.audio:   # a sound wave
+                for x, h in ((4, 2), (7, 5), (10, 7), (13, 4), (16, 2)):
+                    g.create_line(x, y - h, x, y + h + 1, fill=ink, width=2, tags="icon")
+            elif track == "clips":                      # two pieces of film, a frame, a microphone: drawn, no icon font needed
                 g.create_rectangle(4, y - 4, 8, y + 4, **icon)
                 g.create_rectangle(10, y - 4, 15, y + 4, **icon)
             elif track == "overlay":
@@ -321,7 +370,7 @@ class EditTimeline(TimelineView):
                 g.create_oval(7, y - 6, 12, y + 2, **icon)
                 g.create_line(4, y - 1, 5, y + 3, 9.5, y + 5, 14, y + 3, 15, y - 1, fill=ink, smooth=True, tags="icon")
             music = track == "music"                    # lighter and with "›": it can be clicked
-            g.create_text(21, y, text=NAMES[track] + ("  ›" if music else ""), anchor="w", fill=theme.TEXT if music else theme.MUTED, font=FONT)
+            g.create_text(21, y, text=self.track_name(track) + ("  ›" if music else ""), anchor="w", fill=theme.TEXT if music else theme.MUTED, font=FONT)
 
     def _draw_item(self, i: int):
         it, vp, c = self.items[i], self.vp, self.canvas
@@ -336,6 +385,7 @@ class EditTimeline(TimelineView):
             x1, x2 = x1 + 1, x2 - 1                     # a border stays visible
         if x2 - x1 < 3:
             x1, x2 = (x1 + x2) / 2 - 1.5, (x1 + x2) / 2 + 1.5
+        strip = 16 if self.model.audio else 0           # its name stands above the waveform, not on it
         tag, chosen = f"item{i}", self.selected is not None and it.key == self.items[self.selected].key
         if track in ROWS and len(self.model.selected_on(track)) > 1:
             chosen = it.key[1] in self.model.selected_on(track)
@@ -350,7 +400,7 @@ class EditTimeline(TimelineView):
             self._draw_wave(i, x1, end, top + 1, bottom - 1, tag)
             self._draw_wave(i, end, x2, top + 1, bottom - 1, tag, self.PALE_WAVE)
         elif track in ROWS:
-            self._draw_wave(i, x1, x2, top + 1, bottom - 1, tag)
+            self._draw_wave(i, x1, x2, top + 1 + strip, bottom - 1, tag)
         if i in self._strips and self._strips[i].crossed and x2 - x1 >= 4:       # it fades in while the one before it fades out
             c.create_line(x1, top - 2, x1, bottom + 2, fill=self.CROSS, width=2, tags=("cross", tag))
         if warn:
@@ -364,7 +414,9 @@ class EditTimeline(TimelineView):
         elif not text and warn and room >= 1:
             text = "!"
         if text:
-            c.create_text(left + 6, (top + bottom) / 2, text=text, anchor="w", fill=ink, font=LABEL_FONT, tags=("label", tag))
+            c.create_text(left + 6, top + 10 if strip else (top + bottom) / 2, text=text, anchor="w", fill=ink, font=LABEL_FONT, tags=("label", tag))
+        if i in self._strips:
+            self._draw_making(i)
 
     # ---- view -> model -----------------------------------------------------------------------------------------
     def _picked(self, index: int):

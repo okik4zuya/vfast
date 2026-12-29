@@ -16,6 +16,7 @@ from editor.inspector.script import ScriptPage
 from editor.inspector.settings import SettingsPage
 from editor.inspector.style import StylePage
 from editor.inspector.voice import CuePage
+from editor.sound_panel import SoundPanel
 from editor.stage import Stage
 from editor.zen import Zen
 
@@ -41,11 +42,16 @@ class Layout(ctk.CTkFrame):
         self.model, self.job = model, job
         self.page = None
         self._toast_job = None
+        self._waits: dict[str, str] = {}      # what is going on ("add", "open") -> its text
         self.grid_rowconfigure(1, weight=1)
         self.grid_columnconfigure(0, weight=1)
         self._build_header()
         self.stage = Stage(self, self.placed, self.picked, self.toggle_move)
         self.stage.grid(row=1, column=0, sticky="nsew")
+        self.sound = None
+        if model.audio:
+            self.sound = SoundPanel(self.stage, os.path.basename(model.video or ""), self.play_pause)
+            self.stage.show_sound(self.sound)
         self.side = side = ctk.CTkFrame(self, fg_color=theme.BG, corner_radius=0)
         side.grid(row=1, column=1, sticky="ns")
         ctk.CTkFrame(side, fg_color=theme.LINE, width=1, corner_radius=0).pack(side="left", fill="y")
@@ -70,7 +76,8 @@ class Layout(ctk.CTkFrame):
         self.render_button = theme.button(bar, "Render", self.show_render, "main", 76)
         self.render_button.pack(side="right", padx=(6, 12))
         self.style_button = theme.button(bar, "Style", self.show_style, "soft")
-        self.style_button.pack(side="right", padx=(6, 0))
+        if not self.model.audio:
+            self.style_button.pack(side="right", padx=(6, 0))
         self.more = theme.button(bar, "•••", lambda: self.popup_menu(self.more), width=34)
         self.more.pack(side="right", padx=2)
         self.redo_button = theme.button(bar, "↷", self.redo, width=32)
@@ -84,12 +91,14 @@ class Layout(ctk.CTkFrame):
         self.saved.pack(side="left")
         self.retry = theme.button(bar, "Try again", self.save_again, "soft")
         self.menu = theme.menu(self)
-        for text, key, command in (("Open video…", "Ctrl+O", self.open_other), ("Open file location", "", self.open_location),
+        for text, key, command in (("Open…", "Ctrl+O", self.open_other), ("Open file location", "", self.open_location),
                                    ("Script", "", self.show_script),
                                    ("Settings", "Ctrl+,", lambda: self.show_page(SettingsPage)),
                                    ("Zen mode", "F11", self.toggle_zen),
                                    ("Keyboard shortcuts", "F1", lambda: self.show_page(ShortcutsPage)),
                                    ("About", "", lambda: self.show_page(AboutPage))):
+            if self.model.audio and text in ("Script", "Settings", "Zen mode"):      # Settings is about generated voices
+                continue
             self.menu.add_command(label=text, accelerator=key, command=command)
         ctk.CTkFrame(self, fg_color=theme.LINE, height=1, corner_radius=0).grid(row=0, column=0, columnspan=2, sticky="sew")
 
@@ -97,22 +106,25 @@ class Layout(ctk.CTkFrame):
         self.foot = low = ctk.CTkFrame(self, fg_color=theme.BG, corner_radius=0)
         low.grid(row=2, column=0, columnspan=2, sticky="ew")
         ctk.CTkFrame(low, fg_color=theme.LINE, height=1, corner_radius=0).pack(fill="x")
+        self.moving_bar = theme.Moving(low)
         self.bar = bar = ctk.CTkFrame(low, fg_color="transparent", height=36)
         bar.pack(fill="x", padx=12, pady=(4, 0))
         theme.button(bar, "Split", self.split).pack(side="left")
         theme.button(bar, "Delete", self.delete_selected).pack(side="left")
         ctk.CTkFrame(bar, fg_color=theme.LINE, width=1, height=18, corner_radius=0).pack(side="left", padx=10)
-        theme.label(bar, "Add", muted=True).pack(side="left", padx=(0, 6))
-        self.video_button = theme.button(bar, "Video…", self.add_video)
+        if not self.model.audio:
+            theme.label(bar, "Add", muted=True).pack(side="left", padx=(0, 6))
+        self.video_button = theme.button(bar, "Add audio…" if self.model.audio else "Video…", self.add_video)
         self.video_button.pack(side="left")
         self.audio_button = theme.button(bar, "Audio…", self.add_audio)
-        self.audio_button.pack(side="left")
         self.overlay_button = theme.button(bar, "Overlay ▾", lambda: self.popup_overlay(None))
-        self.overlay_button.pack(side="left")
-        theme.button(bar, "Voice", lambda: self.add_here("voice")).pack(side="left")
+        self.voice_button = theme.button(bar, "Voice", lambda: self.add_here("voice"))
+        for b in () if self.model.audio else (self.audio_button, self.overlay_button, self.voice_button):
+            b.pack(side="left")
         self.zen_icons = [theme.zen_icon(leave) for leave in (False, True)]
         self.zen_button = theme.button(bar, "", self.toggle_zen, width=32, image=self.zen_icons[0])
-        self.zen_button.pack(side="right")
+        if not self.model.audio:
+            self.zen_button.pack(side="right")
         self.zen_tip = theme.Tip(self.zen_button, lambda: "Exit zen mode (F11)" if self.zen else "Zen mode (F11)")
         fit = theme.button(bar, "Fit", lambda: self.timeline.zoom_full(), width=40)
         fit.pack(side="right")
@@ -123,6 +135,8 @@ class Layout(ctk.CTkFrame):
         self.timeline.pack(fill="x", padx=(12, 6), pady=(2, 8))
         self.timeline.on_name = lambda track: self.show_music()
         self.timeline.on_tail = lambda there: self.fit_video.pack(side="right", after=fit) if there else self.fit_video.pack_forget()
+        if self.sound:
+            self.timeline.on_playhead = self.show_sound
         self._add_time = None
         self.overlay_menu = theme.menu(self)
         for kind in ("text", "blur", "image"):
@@ -136,6 +150,7 @@ class Layout(ctk.CTkFrame):
         if self.page is not None and self.page.FILLS:
             self.page.set_width(self.page_width)
         self._fit_header(event.width)
+        self.timeline.fit_height(event.height / self._get_widget_scaling())
         if low == self.low:
             return
         self.low = low
@@ -155,6 +170,11 @@ class Layout(ctk.CTkFrame):
     def page_width(self) -> int:
         """Of a page that fills the panel."""
         return round(min(SCRIPT_W, max(self.winfo_width() / self.scale - VIDEO_W, SCRIPT_MIN)))
+
+    def show_sound(self, t: float):
+        """The clock of an audio project."""
+        m, here = self.model, self.model.seq.at(t)
+        self.sound.show(t, m.total, m.name("clips", here[0].id) if here else "")
 
     def popup_menu(self, button):
         self._popup(lambda: theme.popup(self.menu, button))
@@ -178,10 +198,37 @@ class Layout(ctk.CTkFrame):
                 self.overlay_menu.grab_release()
 
     def toast(self, text: str):
-        self.said.configure(text=text)
+        """A message for 5 s; then what is still going on is shown again."""
+        self.said.configure(text=text, fg=theme.WARN_TEXT)
         if self._toast_job is not None:
             self.after_cancel(self._toast_job)
-        self._toast_job = self.after(5000, lambda: self.said.configure(text=""))
+        self._toast_job = self.after(5000, self._show_waits)
+
+    def _show_waits(self):
+        if self._toast_job is not None:
+            self.after_cancel(self._toast_job)
+            self._toast_job = None
+        self.said.configure(text=next(reversed(self._waits.values()), ""), fg=theme.TEXT if self._waits else theme.WARN_TEXT)
+
+    def wait_for(self, what: str, text: str = ""):
+        """Something that takes time: its text and a moving bar above the buttons stay until it is called with "". While files are
+        being added, no more can be."""
+        before = dict(self._waits)
+        self._waits.pop(what, None)
+        if text:
+            self._waits[what] = text
+        if self._waits == before:
+            return
+        self._show_waits()
+        if self._waits and not before:
+            self.moving_bar.place(x=0, y=0, relwidth=1)
+            self.moving_bar.lift()
+            self.moving_bar.start()
+        elif before and not self._waits:
+            self.moving_bar.stop()
+            self.moving_bar.place_forget()
+        for b in (self.video_button, self.audio_button):
+            b.configure(state="disabled" if "add" in self._waits else "normal")
 
     def show_page(self, cls, *args):
         if self.page is not None:
@@ -227,7 +274,7 @@ class Layout(ctk.CTkFrame):
         self.set_zen(self.zen is None)
 
     def set_zen(self, on: bool):
-        if on == (self.zen is not None):
+        if self.model.audio or on == (self.zen is not None):
             return
         self.zen_tip.hide()
         if on:
@@ -305,6 +352,8 @@ class Layout(ctk.CTkFrame):
         self.render_button.configure(text=f"Rendering {self.job.percent}%" if self.job.running else "Render")
         theme.set_kind(self.render_button, "soft" if self.showing_render else "main")
         self._fit_header()
+        if self.sound:
+            self.show_sound(self.t)
 
     def _fit_header(self, width: int = 0):
         """What a narrow window has no room for: first the name of the Style, then the end of the file name."""
@@ -316,6 +365,8 @@ class Layout(ctk.CTkFrame):
             return max(theme.text_width(self, b.cget("text")) + 18 * k, b.cget("width") * k) + 16 * k
         room = (width or self.winfo_width()) - sum(wide(b) for b in (self.render_button, self.more, self.redo_button, self.undo_button)) - \
             theme.text_width(self, self.saved.cget("text")) - sum(wide(b) for b in (self.retry, self.rec_button) if b.winfo_manager()) - 44 * k
+        if self.model.audio:                           # it has no Style button
+            room, style = room + theme.text_width(self, "Style") + 30 * k, "Style"
         full = theme.text_width(self, name, 13, True)
         if full + theme.text_width(self, style) + 30 * k > room:
             style = "Style"

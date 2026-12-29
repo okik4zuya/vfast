@@ -16,6 +16,7 @@ from core.cut import FACTOR_MAX, FACTOR_MIN, plan_segments
 from core.overlay import effect_problem
 from core.overlayspec import clean_effect
 from core.segspec import DEFAULT_FACTOR, MAX_ROWS, _factor_text, _source
+from core.sidecar import stem
 from core.timemap import TimeMap
 
 SPEC_VERSION = 1
@@ -29,7 +30,7 @@ MIN_LENGTH = 0.1          # s, of any block
 
 
 def work_dir(video: str) -> str:
-    return os.path.splitext(video)[0] + ".edit"
+    return stem(video) + ".edit"
 
 
 def voice_home(video: str) -> vo.VoiceHome:

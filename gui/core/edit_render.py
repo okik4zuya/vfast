@@ -10,11 +10,13 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass, field
 from fractions import Fraction
 
 from core import editspec
 from core import voiceover as vo
+from core.formats import EXTS, FORMATS
 from core.paths import ffmpeg_path, ffprobe_path
 from core.render import SPEED_TIERS
 from core.timemap import frame_rate
@@ -165,21 +167,22 @@ class Result:
     outputs: list = field(default_factory=list)      # a file per clip: the finished ones (`output` is their folder)
 
 
-def default_output(video: str, quality: str = "full") -> str:
-    return f"{os.path.splitext(video)[0]}_edit{'_draft' if quality == 'draft' else ''}.mp4"
+def default_output(video: str, quality: str = "full", fmt: str = "mp4") -> str:
+    return f"{os.path.splitext(video)[0]}_edit{'_draft' if quality == 'draft' else ''}{FORMATS[fmt].ext}"
 
 
-def named_output(video: str, name: str = "", quality: str = "full") -> str:
-    """The file beside the video that gets `name` (with or without .mp4); "" = the usual one."""
+def named_output(video: str, name: str = "", quality: str = "full", fmt: str = "mp4") -> str:
+    """The file beside the video that gets `name` (with or without .mp4, .mp3, ...); "" = the usual one."""
     name = _base(name)
     if not name:
-        return default_output(video, quality)
-    return os.path.join(os.path.dirname(video), f"{name}{'_draft' if quality == 'draft' else ''}.mp4")
+        return default_output(video, quality, fmt)
+    return os.path.join(os.path.dirname(video), f"{name}{'_draft' if quality == 'draft' else ''}{FORMATS[fmt].ext}")
 
 
 def _base(name: str) -> str:
     name = name.strip()
-    return name[:-4].rstrip() if name.lower().endswith(".mp4") else name
+    ext = next((x for x in EXTS if name.lower().endswith(x)), "")
+    return name[:-len(ext)].rstrip() if ext else name
 
 
 def name_problem(name: str) -> str:
@@ -205,14 +208,23 @@ def _remove(path: str) -> None:
         pass
 
 
+def _remove_part(path: str) -> None:
+    """The file of an ffmpeg that was just ended: Windows may hold it for a moment longer."""
+    for _ in range(20):
+        _remove(path)
+        if not os.path.exists(path):
+            return
+        time.sleep(0.05)
+
+
 class Render:
     """One render. run() blocks (call it from a worker), stop() may come from another thread.
     on_progress(step, fraction): step "picture" | "voice", 0..1."""
 
     def __init__(self, video: str, spec: dict, output: str = "", quality: str = "full",
-                 on_progress=lambda step, fraction: None):
-        self.video, self.spec, self.quality = video, spec, quality
-        self.output = output or default_output(video, quality)
+                 on_progress=lambda step, fraction: None, fmt: str = "mp4"):
+        self.video, self.spec, self.quality, self.fmt = video, spec, quality, fmt
+        self.output = output or default_output(video, quality, fmt)
         self.on_progress = on_progress
         self._proc = None
         self._stop = threading.Event()
@@ -287,7 +299,7 @@ class Render:
         finally:
             self._proc = None
             if not ok:
-                _remove(part)
+                _remove_part(part)
 
     def _last_words(self) -> str:
         """ffmpeg's own reason, from the log."""

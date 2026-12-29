@@ -11,13 +11,18 @@ vfast Editor
 Keep all files together. To move the program, move the whole folder.
 
 Optional, each is one double click:
-  register.bat     a shortcut on the Desktop, and right-click a video > "Edit with vfast Editor"
+  register.bat     a shortcut on the Desktop, and right-click a video or audio file >
+                   "Edit with vfast Editor"
                    (Windows 11: under "Show more options")
   unregister.bat   takes both away again
 After moving the folder, run register.bat again.
 
 Your work is saved beside each video (<name>.edit.json and the folder <name>.edit); the video
-itself is never changed.
+itself is never changed. Beside an audio file the names keep its ending (<name>.mp3.edit.json).
+
+Audio files as the result: MP3 and M4A are encoded again with 192 kbit/s, WAV and FLAC have 16
+bit. Each clip gets a fade of 5 ms at both ends, so that no cut clicks. An MP3 comes out 0.26 dB
+quieter: the encoder does that to avoid distortion.
 
 To remove the program: run unregister.bat if you used register.bat, then delete this folder.
 

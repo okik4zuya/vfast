@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-29 12:15
+  updated: 2026-12-29 23:38
 ---
 
 # vfast — To-Do
@@ -214,5 +214,7 @@ metadata:
 - [ ] vfast Downloader: user tries the exe from the shortcut, then commit (phases 1-4) - see [[vfast-downloader]]
 - [ ] vfast Downloader: put the text of the empty list in the middle - see [[vfast-downloader]]
 - [ ] vfast suite: one build and one installer for Editor, Recorder, Downloader, after the Downloader - see [[vfast-suite]]
-- [ ] vfast Editor: "Audio only" at render, replaces Extract Audio (put off) - see [[vfast-suite]]
+- [x] vfast Editor phase AU1: engine for audio projects and audio formats ("Audio only", replaces Extract Audio) - see [[vfast-editor-audio]]
+- [x] vfast Editor phase AU2: window for audio projects, signs while files are read - see [[vfast-editor-audio]]
+- [ ] User click-test of audio projects with a real recording (cut, listen, render MP3), then rebuild the editor zip - see [[vfast-editor-audio]]
 - [ ] yt2s: its venv's yt-dlp (2025.1.26) fails on YouTube; raise the pins in yt2s/ and gui/ requirements - see [[vfast-downloader]]

@@ -12,8 +12,14 @@ from core.paths import ffprobe_path
 
 VIDEO_EXTS = ("*.mp4", "*.mkv", "*.mov", "*.avi")
 AUDIO_EXTS = ("*.mp3", "*.wav", "*.aac", "*.m4a", "*.flac")
+SOUND_EXTS = (".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus")      # what vfast Editor takes as an audio file
 
 _CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+
+def is_audio(path: str) -> bool:
+    """Told by the name alone, so that a path is enough to know what its edit is called."""
+    return os.path.splitext(path)[1].lower() in SOUND_EXTS
 
 
 @dataclass

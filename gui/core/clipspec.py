@@ -18,7 +18,7 @@
 - "gain": dB of the clip's own sound, only there when not 0; "mute" wins. "hush": true beside "mute" = "Music first" muted it, so
   "Background" may switch it on again; a clip the user muted has no "hush".
 - "style" in a clip: only there when it has a Style of its own ("none" = plain); without it that of the video counts.
-- "fast_audio" is about clips faster than 1x; a slow one always has its sound.
+- "fast_audio" is about clips faster than 1x; a slow one always has its sound. Read it through fast_sound().
 
 Reading and converting is here; changing an edit is core/clipedit.py, rendering core/clip_render.py. No tkinter.
 """
@@ -34,6 +34,7 @@ from core import music as mu
 from core import style as st
 from core import voiceover as vo
 from core.editspec import Warn, overlay_problem, voice_home, work_dir  # noqa: F401  (the same in both versions)
+from core.media import is_audio
 from core.overlay import effect_problem
 from core.overlayspec import clean_effect
 from core.segspec import _source
@@ -222,7 +223,7 @@ def real_path(video: str, row: dict) -> str:
 def missing_media(path: str, source: dict | None, fps: Fraction) -> Media:
     """Stands in for a file that is gone, so that its clips keep their place and length."""
     s = source or {}
-    return Media(path, float(s.get("duration") or 0.0), int(s.get("width") or 0), int(s.get("height") or 0), fps, missing=True)
+    return Media(path, float(s.get("duration") or 0.0), int(s.get("width") or 0), int(s.get("height") or 0), fps, missing=True, has_video=not is_audio(path))
 
 
 # ---- version 1 -> 2 -----------------------------------------------------------------------------------------------
@@ -304,6 +305,11 @@ def clip_rows(spec: dict, main: Media) -> list[dict]:
     if spec["clips"] is not None:
         return spec["clips"]
     return [{"id": "v1", "file": MAIN, "in": 0.0, "out": main.end, "speed": 1.0}]
+
+
+def fast_sound(spec: dict, main: Media) -> str:
+    """"mute" | "keep": the sound of clips faster than 1x. Without a picture there would be nothing left of them, so it is kept."""
+    return spec["fast_audio"] if main.has_video else "keep"
 
 
 def sequence_of(spec: dict, media: dict[str, Media]) -> Sequence:
@@ -444,7 +450,7 @@ def warnings_of(spec: dict, seq: Sequence, home: str, current: dict[str, dict] |
         if f["id"] != MAIN and not used:
             continue
         if f["id"] == MAIN and m is not None and m.missing:            # gone while it is open; the edit belongs to its place
-            out.append(Warn("file_missing", "", "", f"The video itself is gone. Put it back: {m.path}", "", MAIN))
+            out.append(Warn("file_missing", "", "", f"The {'video' if m.has_video else 'audio file'} itself is gone. Put it back: {m.path}", "", MAIN))
         elif m is None or m.missing:
             out.append(Warn("file_missing", "clips", used[0] if used else "", f"{name} is gone: {len(used)} clip"
                             f"{'s' if len(used) != 1 else ''} cannot be shown.", "Choose the file again", f["id"]))
@@ -459,8 +465,8 @@ def warnings_of(spec: dict, seq: Sequence, home: str, current: dict[str, dict] |
     for p in seq.items:
         m = seq.media.get(p.clip.file)
         if m and not m.missing and p.clip.end > m.end + 1.5 / float(m.fps):
-            out.append(Warn("past_end", "clips", p.clip.id, f"{called['clips', p.clip.id]} is longer than its file: the last "
-                                                            "picture stands still.", "Shorten it", m.end))
+            out.append(Warn("past_end", "clips", p.clip.id, f"{called['clips', p.clip.id]} is longer than its file: "
+                            + ("the last picture stands still." if m.has_video else "its end is silent."), "Shorten it", m.end))
     for fx in spec["overlay"]:
         problem = overlay_problem(fx)
         if problem:

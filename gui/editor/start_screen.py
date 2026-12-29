@@ -1,4 +1,4 @@
-"""First screen: Open a video, and the videos opened lately."""
+"""First screen: Open a video or audio, and the files opened lately."""
 import os
 
 import customtkinter as ctk
@@ -13,13 +13,14 @@ class StartScreen(ctk.CTkFrame):
         box = ctk.CTkFrame(self, fg_color="transparent")
         box.place(relx=0.5, rely=0.46, anchor="center")
         theme.label(box, "vfast Editor", size=18, bold=True).pack(anchor="w", pady=(0, 14))
-        self.open_button = ctk.CTkButton(box, text="Open a video", command=on_browse, width=460, height=110, corner_radius=12,
+        self.open_button = ctk.CTkButton(box, text="Open a video or audio", command=on_browse, width=460, height=110, corner_radius=12,
                                          fg_color="transparent", hover_color=theme.HOVER, border_width=1, border_color=theme.OFF,
                                          text_color=theme.TEXT, font=theme.font(14, True), text_color_disabled=theme.OFF,
                                          state="normal" if can_open else "disabled")
         self.open_button.pack()
         self.message = theme.label(box, problem, wrap=450, text_color=theme.WARN_TEXT)
         self.message.pack(fill="x", pady=(8, 0))
+        self.moving = theme.Moving(box, width=460)            # while a file is being opened
         self.list = ctk.CTkFrame(box, fg_color="transparent")
         self.list.pack(fill="x", pady=(8, 0))
         if can_open:
@@ -27,8 +28,14 @@ class StartScreen(ctk.CTkFrame):
         else:
             theme.button(self.list, "Look again", on_retry, "soft").pack(anchor="w")
 
-    def say(self, text: str):
-        self.message.configure(text=text)
+    def say(self, text: str, busy: bool = False):
+        self.message.configure(text=text, text_color=theme.TEXT if busy else theme.WARN_TEXT)
+        if busy:
+            self.moving.pack(pady=(8, 0), before=self.message)
+            self.moving.start()
+        else:
+            self.moving.stop()
+            self.moving.pack_forget()
 
     def refresh(self):
         for w in self.list.winfo_children():

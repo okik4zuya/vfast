@@ -7,7 +7,7 @@
                                                        exact samples and fed through a pipe, + voice -> AAC
 
 `sig` covers what is seen in a clip, not where it stands: another order, a copy or other narration encodes nothing, one
-changed clip encodes one. A long clip is cut into pieces of a minute for this (`pieces`), so a change encodes that minute
+changed clip encodes one. As an audio file (core/formats.py) only the sound is made. A long clip is cut into pieces of a minute for this (`pieces`), so a change encodes that minute
 and not an hour. Files are written as `.part` and renamed when complete, so after a Stop the finished clips are
 used again. Clip files nobody uses are deleted after a successful render.
 
@@ -34,7 +34,9 @@ from core import music_render as mr
 from core import style as st
 from core import voiceover as vo
 from core.cut import atempo_chain
-from core.edit_render import RenderError, Result, Stopped, _FLAGS, _remove, sound_graph
+from core.edit_render import RenderError, Result, Stopped, _FLAGS, _remove, _remove_part, sound_graph
+from core.formats import FORMATS, rate_for
+from core.media import is_audio
 from core.overlay import build_filter
 from core.overlay_assets import picture_effect
 from core.paths import ffmpeg_path, ffprobe_path
@@ -44,6 +46,7 @@ PIPELINE_VERSION = 1
 LEAD = 0.5                   # s before a clip at which ffmpeg starts at the latest (open GOPs; sound decoders warm up)
 FADE = 0.005                 # s of fade at both ends of a piece of original sound: a hard cut clicks
 PIECE = 60.0                 # s of a long clip in one clip file; clips up to half as long again stay whole
+AUDIO_GRID = Fraction(100)   # "frames" per second of an audio project
 SAMPLE = 4                   # bytes: 16 bit, stereo
 
 
@@ -63,7 +66,9 @@ def _seconds(text) -> float:
 
 
 def probe_media(path: str) -> Media:
-    """Raises RenderError when the file has no video that can be read."""
+    """Raises RenderError when the file has no video that can be read; an audio file (by its name) needs sound instead."""
+    if is_audio(path):
+        return probe_audio(path)
     src = er.probe(path)
     try:
         out = subprocess.run([ffprobe_path(), "-v", "error", "-show_entries",
@@ -84,6 +89,48 @@ def probe_media(path: str) -> Media:
                  v.get("pix_fmt", ""), colors)
 
 
+def probe_audio(path: str) -> Media:
+    """An audio file: no picture (a cover does not count), a grid of 10 ms for cuts (whole samples at 44.1 and 48 kHz)."""
+    try:
+        out = subprocess.run([ffprobe_path(), "-v", "error", "-select_streams", "a:0", "-show_entries",
+                              "format=duration,start_time:stream=codec_name,sample_rate,channels", "-of", "json", path],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=_FLAGS)
+        data = json.loads(out.stdout or "{}")
+    except (OSError, ValueError) as exc:
+        raise RenderError(f"cannot read the audio file ({exc})") from exc
+    if not data.get("streams"):
+        raise RenderError("there is no sound in this file" if data.get("format") else (out.stderr or "").strip()[-300:] or "it cannot be read")
+    a, whole = data["streams"][0], data.get("format") or {}
+    begin, seconds = _seconds(whole.get("start_time")), _seconds(whole.get("duration"))
+    if os.path.splitext(path)[1].lower() in (".mp3", ".aac"):
+        counted = _packet_seconds(path)
+        # A header that tells how much silence the encoder put in front (begin) is exact to the sample; the packets have the silence
+        # at the end too. Without one ffprobe guesses from the bit rate: a file that is half silent came out as 1168 s for 120.
+        if counted > 0 and not (begin > 0 and 0 <= counted - seconds < 0.08):
+            seconds = counted
+    if seconds <= 0:
+        seconds = mr.measure(path)[2]                # nothing says it: all of it is read
+    return Media(path, seconds, fps=AUDIO_GRID, codec=a.get("codec_name", ""), has_audio=True, rate=int(a.get("sample_rate") or 44100),
+                 layout="mono" if a.get("channels") == 1 else "stereo", begin=begin, has_video=False)
+
+
+def _packet_seconds(path: str) -> float:
+    """The length by going through all packets without decoding them (1 h: about a second); 0 = it did not work."""
+    out = subprocess.run([ffmpeg_path(), "-v", "error", "-nostats", "-nostdin", "-progress", "pipe:1", "-i", path, "-map", "0:a:0", "-c", "copy",
+                          "-f", "null", "-"], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                         creationflags=_FLAGS)
+    found = re.findall(r"out_time_us=(\d+)", out.stdout)
+    return int(found[-1]) / 1e6 if found and not out.returncode else 0.0
+
+
+def probe_beside(path: str, main: Media) -> Media:
+    """A further file of the edit. A video takes no audio files as clips: its clips need a picture."""
+    m = probe_media(path)
+    if main.has_video and not m.has_video:
+        raise RenderError("no video in this file")
+    return m
+
+
 def load_media(video: str, spec: dict, main: Media | None = None) -> dict[str, Media]:
     """file id -> Media of every file of the edit. Only m1 must be there; one that cannot be read is `missing`."""
     main = main or probe_media(video)
@@ -92,7 +139,7 @@ def load_media(video: str, spec: dict, main: Media | None = None) -> dict[str, M
         if f["id"] != cs.MAIN:
             path = cs.real_path(video, f)
             try:
-                out[f["id"]] = probe_media(path)
+                out[f["id"]] = probe_beside(path, main)
             except RenderError:
                 out[f["id"]] = cs.missing_media(path, f["source"], main.fps)
     return out
@@ -327,7 +374,8 @@ def sound_runs(seq: Sequence, rate: int) -> list[SoundRun]:
     return runs
 
 
-def sound_filters(run: SoundRun, rate: int, lead: float) -> str:
+def sound_filters(run: SoundRun, rate: int, lead: float, mono: bool = False) -> str:
+    """mono: a mono file as it is on both sides; ffmpeg's own way to stereo makes it 3 dB quieter."""
     n = run.last - run.first
     fade = min(max(round(FADE * rate), 1), max(n // 2, 1))
     tempo = "" if run.speed == 1 else f"{atempo_chain(run.speed)},"
@@ -335,7 +383,7 @@ def sound_filters(run: SoundRun, rate: int, lead: float) -> str:
     gain = f"volume={run.gain:.6f}dB:precision=float," if run.gain else ""
     if run.gain > 0:                                 # louder than the file can be: a limiter, not a cut
         gain += f"alimiter=limit=0.97:level=0:latency=1,apad=whole_len={n},atrim=end_sample={n},"
-    return (f"aresample={rate}:async=1:first_pts=0,{fmt},atrim=start_sample={round(lead * rate)}"
+    return (f"aresample={rate}:async=1:first_pts=0,{'pan=stereo|c0=c0|c1=c0,' if mono else ''}{fmt},atrim=start_sample={round(lead * rate)}"
             f":end_sample={round((lead + run.end - run.start) * rate)},asetpts=PTS-STARTPTS,{tempo}{fmt},apad=whole_len={n},"
             f"atrim=end_sample={n},{gain}afade=t=in:ss=0:ns={fade},afade=t=out:ss={n - fade}:ns={fade}")
 
@@ -351,14 +399,16 @@ class ClipRender(er.Render):
     """Same use as edit_render.Render: run() blocks, stop() from another thread, on_progress("picture" | "voice", 0..1)."""
 
     def __init__(self, video: str, spec: dict, output: str = "", quality: str = "full",
-                 on_progress=lambda step, fraction: None):
-        super().__init__(video, spec, output, quality, self._relay)
+                 on_progress=lambda step, fraction: None, fmt: str = "mp4"):
+        """fmt: of core/formats.py; all but "mp4" are the sound alone."""
+        super().__init__(video, spec, output, quality, self._relay, fmt)
         self._tell = on_progress
         self._share = (0.0, 0.0)             # of the picture: done before this clip, this clip
         self._helper = None
         self._voice_folder = None            # None = kept beside the clip files, for the next render
         self._row = None                     # the Music track of the whole video in pieces; None = no music
         self._part_of = None                 # final second at which the clip starts that becomes a file of its own
+        self._mono = False                   # all that is heard is mono, and so is the file
 
     def _relay(self, step: str, fraction: float):
         if step == "clip":
@@ -386,6 +436,7 @@ class ClipRender(er.Render):
         if not seq.items:
             raise RenderError("everything is removed: there is nothing to render")
         self._usable(seq, seq.items, [self.output])
+        self._protect_songs([self.output])
         self._read_music(seq)
         with tempfile.TemporaryDirectory(prefix="vfast-editor-render-", ignore_cleanup_errors=True) as tmp:
             files = self._make(seq, tmp, self._res)
@@ -397,18 +448,30 @@ class ClipRender(er.Render):
                 _remove(os.path.join(cs.work_dir(self.video), name))
         self.on_progress("voice", 1.0)
 
-    @staticmethod
-    def _usable(seq: Sequence, items: list[Placed], outputs: list[str]):
+    def _usable(self, seq: Sequence, items: list[Placed], outputs: list[str]):
         def key(path):
             return os.path.normcase(os.path.abspath(path))
         for p in items:
             if seq.media[p.clip.file].missing:
                 raise RenderError(f"a file of this edit is gone: {seq.media[p.clip.file].path}")
+        if FORMATS[self.fmt].picture and not seq.media[cs.MAIN].has_video:
+            raise RenderError("an audio file has no picture: choose an audio format")
         if {key(p) for p in outputs} & {key(seq.media[p.clip.file].path) for p in seq.items}:
             raise RenderError("the output must not be a file that is used in the edit")
 
+    def _protect_songs(self, outputs: list[str]):
+        def key(path):
+            return os.path.normcase(os.path.abspath(path))
+        if {key(p) for p in outputs} & {key(cs.real_path(self.video, f)) for f in (self.spec.get("music") or {}).get("files", ())}:
+            raise RenderError("the output must not be a song that is used in the edit")
+
     def _make(self, seq: Sequence, tmp: str, res: ClipResult) -> list[str] | None:
-        """self.spec -> self.output. The clip files it is made of; None = the source's own picture."""
+        """self.spec -> self.output. The clip files it is made of; None = the source's own picture, or no
+        picture at all."""
+        if not FORMATS[self.fmt].picture:
+            self.on_progress("picture", 1.0)
+            self._write_sound(seq, tmp, res)
+            return None
         if untouched(self.spec, seq, self.quality):
             picture, res.picture, files = ["-i", os.path.abspath(self.video)], "copied", None
         else:
@@ -536,39 +599,68 @@ class ClipRender(er.Render):
             self._keep_only(own, voice)
         return voice, plan.placements
 
-    def _finish(self, seq: Sequence, picture: list[str], joined: bool, tmp: str, res: ClipResult):
-        used = [seq.media[p.clip.file] for p in seq.items if not p.clip.mute]        # all muted: a video without a sound track
+    def _heard(self, seq: Sequence) -> list[Media]:
+        """The files of the clips that are not muted. In an audio file sped-up clips without sound do not count either."""
+        fast = FORMATS[self.fmt].picture or cs.fast_sound(self.spec, seq.media[cs.MAIN]) == "keep"
+        return [seq.media[p.clip.file] for p in seq.items if not p.clip.mute and (fast or p.clip.speed <= 1)]
+
+    def _sound(self, seq: Sequence, tmp: str, res: ClipResult) -> tuple[str | None, int, bool, list[str], list[str]]:
+        """(graph, rate, original?, its input, the other inputs): all that is heard. The graph reads the original from input 0, the
+        voice from input 1 and the music from the one after it; without an original, input 0 is something else."""
+        used = self._heard(seq)                      # all muted: a video without a sound track
         main, total = seq.media[cs.MAIN], seq.length
         original = any(m.has_audio for m in used)
         rate = main.rate if main.has_audio else next((m.rate for m in used if m.has_audio), 44100)
         if self._row:                                # never worse than the music; a muted clip has no say in it
             rate = max(rate, mu.RATE) if original else mu.RATE
+        rate = rate_for(self.fmt, rate)
         voice, placements = self._voice(seq, rate, res)
         bed = self._bed(total, placements, tmp)
         self.on_progress("voice", 0.1)
+        self._mono = (not FORMATS[self.fmt].picture and original and not voice and not bed
+                      and all(m.layout == "mono" for m in used if m.has_audio))
         spans = er.cue_spans(placements, total) if self.spec["original"] != "keep" else []
         graph = sound_graph(total, rate, original, voice is not None, spans, bed.filters() if bed else "",
                             st.fade_frames(self.spec["style"], seq.frames, seq.fps) / float(seq.fps))
+        return (graph, rate, original, ["-f", "s16le", "-ar", str(rate), "-ac", "2", "-i", "pipe:0"] if original else [],
+                [*(["-i", os.path.abspath(voice)] if voice else []), *(bed.input(tmp) if bed else [])])
 
-        sound = ["-f", "s16le", "-ar", str(rate), "-ac", "2", "-i", "pipe:0"] if original else []
-        track = [*(["-i", os.path.abspath(voice)] if voice else []), *(bed.input(tmp) if bed else [])]
-        # sound_graph reads the original from input 0, the voice from input 1 and the music from the one after it
-        inputs, v = ([*sound, *track, *picture], 1 + bool(voice) + bool(bed)) if original else ([*picture, *track], 0)
-        part = self.output + ".part"
+    def _finish(self, seq: Sequence, picture: list[str], joined: bool, tmp: str, res: ClipResult):
+        graph, rate, original, sound, track = self._sound(seq, tmp, res)
+        inputs, v = ([*sound, *track, *picture], 1 + track.count("-i")) if original else ([*picture, *track], 0)
         cmd = [*inputs, "-map", f"{v}:v:0", "-c:v", "copy", "-map_metadata", "-1" if joined else str(v)]
         if joined:                                   # the joined file's times come in microseconds: back onto the frames
             ticks = timescale(seq.fps)
             step = ticks * seq.fps.denominator // seq.fps.numerator
             cmd += ["-bsf:v", f"setts=pts=round(PTS/{step})*{step}:dts=round(DTS/{step})*{step}", "-video_track_timescale", str(ticks)]
         if graph:
-            with open(os.path.join(tmp, "graph.txt"), "w", encoding="utf-8") as f:
-                f.write(graph)
-            cmd += ["-/filter_complex", "graph.txt", "-map", "[out]", "-c:a", "aac", *(["-aac_coder", "fast"] if self.quality == "draft" else []), "-b:a", "192k"]
-        cmd += ["-movflags", "+faststart", "-f", "mp4", os.path.abspath(part)]
+            cmd += [*self._graph(graph, tmp), "-c:a", "aac", *(["-aac_coder", "fast"] if self.quality == "draft" else []), "-b:a", "192k"]
+        self._write([*cmd, "-movflags", "+faststart"], seq, rate, original, tmp)
+
+    def _write_sound(self, seq: Sequence, tmp: str, res: ClipResult):
+        """The sound alone, without the source's title, artist and cover: they are those of the whole."""
+        graph, rate, original, sound, track = self._sound(seq, tmp, res)
+        if not graph:
+            raise RenderError("there is no sound in this edit")
+        n = round(seq.frames * rate / seq.fps)       # to the sample: a limiter alone gives 2 ms less
+        end = f",apad=whole_len={n},atrim=end_sample={n}{',pan=mono|c0=c0' if self._mono else ''}[out]"       # -ac 1 adds 3 dB before some encoders
+        graph = graph.removesuffix("[out]") + end
+        first = sound or ["-f", "lavfi", "-t", "1", "-i", "anullsrc"]       # never read: the voice must be input 1
+        self._write([*first, *track, *self._graph(graph, tmp), "-map_metadata", "-1", *FORMATS[self.fmt].encode], seq, rate, original, tmp)
+
+    @staticmethod
+    def _graph(graph: str, tmp: str) -> list[str]:
+        with open(os.path.join(tmp, "graph.txt"), "w", encoding="utf-8") as f:
+            f.write(graph)
+        return ["-/filter_complex", "graph.txt", "-map", "[out]"]
+
+    def _write(self, cmd: list[str], seq: Sequence, rate: int, original: bool, tmp: str):
+        part = self.output + ".part"
+        cmd = [*cmd, "-f", FORMATS[self.fmt].muxer, os.path.abspath(part)]
         if original:
             self._feed(cmd, seq, rate, part, tmp)
         else:
-            self._ffmpeg(cmd, "voice", total, part, tmp, 0.1)
+            self._ffmpeg(cmd, "voice", seq.length, part, tmp, 0.1)
         try:
             os.replace(part, self.output)
         except OSError as exc:
@@ -610,17 +702,17 @@ class ClipRender(er.Render):
         finally:
             self._proc = None
             if not ok:
-                _remove(part)
+                _remove_part(part)
 
     def _original(self, seq: Sequence, rate: int):
         """The original sound of the whole edit as raw 16 bit stereo, exact to the sample."""
         for run in sound_runs(seq, rate):
             m, need = seq.media[run.file], (run.last - run.first) * SAMPLE
-            if m.has_audio and not run.mute and (run.speed <= 1 or self.spec["fast_audio"] == "keep"):
+            if m.has_audio and not run.mute and (run.speed <= 1 or cs.fast_sound(self.spec, seq.media[cs.MAIN]) == "keep"):
                 lead = min(LEAD, run.start)
                 cmd = [ffmpeg_path(), "-v", "error", "-nostdin", "-ss", f"{run.start - lead:.6f}",
                        "-t", f"{lead + run.end - run.start + 0.5:.6f}", "-i", os.path.abspath(m.path), "-map", "0:a:0", "-af",
-                       sound_filters(run, rate, lead), "-f", "s16le", "-"]
+                       sound_filters(run, rate, lead, self._mono), "-f", "s16le", "-"]
                 self._helper = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=self._log,
                                                 creationflags=_FLAGS)
                 try:
@@ -650,12 +742,12 @@ def each_folder(video: str, quality: str = "full") -> str:
     return f"{os.path.splitext(video)[0]}_clips{'_draft' if quality == 'draft' else ''}"
 
 
-def each_outputs(video: str, seq: Sequence, quality: str = "full") -> dict[str, str]:
+def each_outputs(video: str, seq: Sequence, quality: str = "full", fmt: str = "mp4") -> dict[str, str]:
     """clip id -> its file: <base>_clips/<base>_01.mp4, ... numbered as on the timeline. A folder of their own: beside the video
     there may be recordings with such names."""
     folder, name = each_folder(video, quality), os.path.splitext(os.path.basename(video))[0]
     digits = max(len(str(len(seq.items))), 2)
-    return {p.clip.id: os.path.join(folder, f"{name}_{k:0{digits}d}.mp4") for k, p in enumerate(seq.items, 1)}
+    return {p.clip.id: os.path.join(folder, f"{name}_{k:0{digits}d}{FORMATS[fmt].ext}") for k, p in enumerate(seq.items, 1)}
 
 
 class EachRender(ClipRender):
@@ -663,10 +755,27 @@ class EachRender(ClipRender):
     those of the whole video, so one render helps the other. Result.outputs: the finished files, also after Stop or an error.
     Each file gets the music that lies under its clip, with short fades; `music` False leaves it out."""
 
-    def __init__(self, video: str, spec: dict, clips=(), quality: str = "full", on_progress=lambda step, fraction: None, music: bool = True):
-        super().__init__(video, spec, each_folder(video, quality), quality, self._whole)
+    def __init__(self, video: str, spec: dict, clips=(), quality: str = "full", on_progress=lambda step, fraction: None, music: bool = True,
+                 fmt: str = "mp4"):
+        super().__init__(video, spec, each_folder(video, quality), quality, self._whole, fmt)
         self._want, self._report, self._music = set(clips), on_progress, music
         self._part = (0.0, 1.0)              # of all files: done before this one, this one
+
+    @staticmethod
+    def _alone(whole: dict, seq: Sequence, p: Placed) -> dict:
+        """The edit with this clip only, and the cues that start on it."""
+        rows = [c for c in cs.clip_rows(whole, seq.media[cs.MAIN]) if c["id"] == p.clip.id]
+        return dict(whole, clips=rows, voice=dict(whole["voice"], cues=[c for c in whole["voice"]["cues"] if c["on"] == p.clip.id]))
+
+    def _all_heard(self, whole: dict, seq: Sequence, items: list[Placed]):
+        """An audio file without sound is of no use: said before the first file is written, not in the middle."""
+        for p in items if not FORMATS[self.fmt].picture else ():
+            spec = self._alone(whole, seq, p)
+            own = cs.sequence_of(spec, seq.media)
+            if not (any(m.has_audio for m in self._heard(own))
+                    or any(x.layers and x.start < (p.out + p.n) * mu.RATE / seq.fps and x.start + x.n > p.out * mu.RATE / seq.fps for x in self._row or ())
+                    or vo.mix_plan(cs.voice_out(spec, own), cs.voice_home(self.video), own.length).placements):
+                raise RenderError(f"there is no sound in {cs.names(whole, seq)['clips', p.clip.id]}: switch it on, or leave the clip out")
 
     def _whole(self, step: str, fraction: float):
         self._report(step, self._part[0] + self._part[1] * fraction)
@@ -677,11 +786,13 @@ class EachRender(ClipRender):
         items = [p for p in seq.items if not self._want or p.clip.id in self._want]
         if not items:
             raise RenderError("there is no clip to render")
-        outputs = each_outputs(self.video, seq, self.quality)
+        outputs = each_outputs(self.video, seq, self.quality, self.fmt)
         self._usable(seq, items, [outputs[p.clip.id] for p in items])
+        self._protect_songs([outputs[p.clip.id] for p in items])
         if self._music:
             self._read_music(seq)
             whole = self.spec
+        self._all_heard(whole, seq, items)
         os.makedirs(folder, exist_ok=True)
         cues, ids = cs.ordered_cues(whole, seq), {p.clip.id for p in items}
         res.skipped = tuple(f"Cue {i + 1}: {cs.cue_problem(cues[i], seq) or why}" for i, why in vo.mix_plan(
@@ -690,9 +801,7 @@ class EachRender(ClipRender):
         try:
             for p in items:
                 self._part = (done / total, p.n / total)
-                rows = [c for c in cs.clip_rows(whole, seq.media[cs.MAIN]) if c["id"] == p.clip.id]
-                voice = dict(whole["voice"], cues=[c for c in whole["voice"]["cues"] if c["on"] == p.clip.id])
-                self.spec, self.output = dict(whole, clips=rows, voice=voice), outputs[p.clip.id]
+                self.spec, self.output = self._alone(whole, seq, p), outputs[p.clip.id]
                 with tempfile.TemporaryDirectory(prefix="vfast-editor-render-", ignore_cleanup_errors=True) as tmp:
                     self._voice_folder, self._part_of = tmp, seq.seconds(p)[0]
                     files = self._make(cs.sequence_of(self.spec, seq.media), tmp, res)

@@ -1,4 +1,4 @@
-"""vfast Editor: edits one video on one timeline. Run: python gui/editor_main.py [video]"""
+"""vfast Editor: edits one video or audio file on one timeline. Run: python gui/editor_main.py [file]"""
 import os
 import sys
 

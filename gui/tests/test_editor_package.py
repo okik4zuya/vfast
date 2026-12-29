@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from core import paths  # noqa: E402
 from editor import trouble  # noqa: E402
-from editor.window import VIDEOS  # noqa: E402
+from editor.window import FILES  # noqa: E402
 
 ZIP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "editor-zip")
 
@@ -99,7 +99,7 @@ class Scripts(Folder):
             said, calls = self.run_script("register.bat")
             self.assertIn('Desktop: "vfast Editor" is there.', said)
             self.assertIn('"Edit with vfast Editor" is there', said)
-            types = VIDEOS[0][1].replace("*", "").split()
+            types = FILES[0][1].replace("*", "").split()
             self.assertEqual(len(calls), 3 * len(types))
             for i, ext in enumerate(types):                                                    # the types of the Open dialog
                 key = rf"HKCU\Software\Classes\SystemFileAssociations\{ext}\shell\vfastEditor"
@@ -125,7 +125,7 @@ class Scripts(Folder):
             self.assertIn('Desktop: "vfast Editor" is gone.', said)
             self.assertIn('"Edit with vfast Editor" is gone.', said)
             self.assertEqual(calls, [["delete", rf"HKCU\Software\Classes\SystemFileAssociations\{ext}\shell\vfastEditor", "/f"]
-                                     for ext in VIDEOS[0][1].replace("*", "").split()])
+                                     for ext in FILES[0][1].replace("*", "").split()])
             self.assertFalse(os.path.exists(self.link))
         self.assertTrue(os.path.exists(other))
 

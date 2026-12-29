@@ -5,30 +5,25 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-29 12:15
+  updated: 2026-12-29 23:38
 ---
 
 # vfast — Status
 
 ## Current state
 
-**2026-12-29 12:15. HEAD bdda80a, gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0.** No Editor exe or zip was built from the three items below.
-- **Uncommitted, not click-tested:** Editor phase D1: Style for the video or a clip, Brighter, Strength, fade, 0.5x; preview equals render; all tests OK but the one that needs a real screen - [[vfast-editor-music]].
-- **Committed (bdda80a), click-test not reported:** Copy to start takes the voice along - [[vfast-editor-clips]].
-- **Committed (bdda80a), click-test and listening not reported:** music (phases B and C): Music track, "Audio…", Music and Song pages, volume per clip, tracklist, preview with a second player, tick box for "Each clip as a file"; 876 of 877 tests OK (the other one needs a real screen) - [[vfast-editor-music]].
-- **Committed (71205fc), built into `dist/vfast-editor/` and the zip, not click-tested by the user:** no jump behind a sped-up clip any more; D deletes; 8x button (1x gone); name of the rendered file can be typed; speed keys 1-8 - [[vfast-editor-clips]].
-- Committed, click-test not reported: zen mode [[vfast-editor-zen-mode]], script page [[vfast-editor-script-page]], changes from outside [[vfast-editor-outside-changes]], Trim / Cut on the new timeline [[timeline-migration]].
-- Committed (71205fc): Screen Recorder goes on by itself after a UAC prompt / lock froze the picture; recorder exe rebuilt and confirmed by the user on a real recording, vfast.exe not rebuilt - [[screen-record]].
-- **Next: the user's click-test (D1, music, Copy to start; list given in chat), then phase D2** - "Handoff to phase D2" in [[vfast-editor-music]].
-- **vfast.exe is deprecated (user, 2026-12-29).** Plans: vfast Downloader [[vfast-downloader]], one package for the three apps [[vfast-suite]]. No code for the suite yet.
-- **Uncommitted, tried by the user, all OK:** vfast Downloader phases 1-3 (engine, window, playlists, history, update).
-- **Uncommitted, exe tested by Claude, not yet by the user:** vfast Downloader phase 4: Play in mpv, icon, `dist/vfast-downloader/` (664 MB, opens in 1-2 s), Desktop shortcut. Next: the user's try of the exe, commit, then the suite - [[vfast-downloader]], [[vfast-suite]].
-- Put off, plan only: [[vfast-editor-voice-edit]].
-- Waiting for the user: TTS route [[voiceover-engines]], speed-up phase 3 [[cut-speed-ranges]], listening [[denoise-voice-presets]].
-- Open click-tests and rebuilds: `todo-list.md`.
+**2026-12-29 23:38. HEAD e5101cf; AU1, AU2 and memory/ uncommitted.**
+- **Now:** Editor AU2 (window for audio projects, signs while files are read) built and tested; the user's click-test is next - [[vfast-editor-audio]].
+- **Then:** the user's click-test of music and Styles, phase D2 - [[vfast-editor-music]]; suite - [[vfast-suite]].
+- **Waiting for the user:** Downloader exe [[vfast-downloader]], TTS route [[voiceover-engines]], speed-up phase 3 [[cut-speed-ranges]], listening [[denoise-voice-presets]].
+- Click-tests and rebuilds: `todo-list.md`.
 
 ## Archive
 
+- 2026-12-29 22:19: Current state compacted. Moved out of it: gui/VERSION 0.1.2, gui/EDITOR_VERSION 0.1.0; music (B, C) and Styles (D1) are committed but in no exe or zip yet, the zip in `dist/` is from 71205fc; Downloader phases 1-4 committed, 1-3 tried by the user; vfast.exe is deprecated (user, 2026-12-29) - [[vfast-suite]]; put off, plan only: [[vfast-editor-voice-edit]].
+- 2026-12-29 15:40: Editor phase AU1 (audio engine) built and tested, uncommitted - [[vfast-editor-audio]].
+- 2026-12-29 14:33: detailed plan for audio projects written after a discussion and measurements; no code - [[vfast-editor-audio]].
+- 2026-12-29 14:19: Current state compacted; D1 and Downloader phases 1-4 found committed as e5101cf. Moved out of it: committed in bdda80a, click-test not reported: Copy to start with voice, music B and C (876 of 877 tests OK, the other needs a real screen); in 71205fc: preview jump, D, 8x, render name, speed keys 1-8 (all in the zip) - [[vfast-editor-clips]]; recorder goes on after a UAC freeze, exe confirmed by the user, vfast.exe not rebuilt - [[screen-record]]; earlier: [[vfast-editor-zen-mode]], [[vfast-editor-script-page]], [[vfast-editor-outside-changes]], [[timeline-migration]].
 - 2026-12-29 12:15: vfast Downloader phase 4 (mpv, icon, exe, shortcut) built and tested, uncommitted - [[vfast-downloader]].
 - 2026-12-29 11:39: vfast Downloader phase 3 built and tested, uncommitted - [[vfast-downloader]].
 - 2026-12-29 11:28: vfast Downloader phases 1 and 2 built, tested and tried by the user, uncommitted - [[vfast-downloader]].

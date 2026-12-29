@@ -9,6 +9,8 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
+from core.clipspec import MAIN
+from core.media import is_audio
 from core.paths import ffmpeg_path, ffprobe_path, mpv_path
 from editor import recent, theme, trouble
 from editor.claim import Claim
@@ -19,10 +21,10 @@ from editor.inspector.settings import SettingsPage
 from editor.inspector.voice import CuePage
 from editor.model import EditModel, open_media
 from editor.start_screen import StartScreen
-from editor.workspace import Workspace, by_name, read_videos
+from editor.workspace import SONGS, VIDEOS, Workspace, by_name, read_files
 
 TITLE = "vfast Editor"
-VIDEOS = [("Videos", "*.mp4 *.mkv *.mov *.m4v *.webm *.avi"), ("All files", "*.*")]
+FILES = [("Videos and audio", f"{VIDEOS[0][1]} {SONGS[0][1]}"), VIDEOS[0], ("Audio", SONGS[0][1]), VIDEOS[1]]
 MIN_W, MIN_H = 760, 520
 
 
@@ -50,6 +52,7 @@ class EditorWindow(ctk.CTk):
         self._opening = 0
         self._f11 = 0.0
         self._claim: Claim | None = None      # the open video, for other windows
+        self._formats = {False: "mp4", True: "mp3"}      # audio project? -> what was chosen last on the Render page
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self._bind_keys()
         self._poll_job = self.after(30, self._run_calls)
@@ -100,17 +103,21 @@ class EditorWindow(ctk.CTk):
         self.show_start()
 
     def browse(self):
-        """Several files: the first (by name) is opened, the others stand behind it."""
-        paths = by_name(filedialog.askopenfilenames(parent=self, title="Open a video, or several to join them", initialdir=recent.folder(),
-                                                    filetypes=VIDEOS))
+        """Several files: the first (by name) is opened, the others stand behind it. With videos among them the first video is it."""
+        paths = by_name(filedialog.askopenfilenames(parent=self, title="Open a video or audio file, or several to join them", initialdir=recent.folder(),
+                                                    filetypes=FILES))
         if paths:
-            self.open_video(paths[0], paths[1:])
+            first = next((p for p in paths if not is_audio(p)), paths[0])
+            self.open_video(first, [p for p in paths if p != first])
 
-    def _say(self, text: str):
+    def _say(self, text: str, busy: bool = False):
+        """`busy`: a file is being opened; the text stays, with a moving bar, until the next one."""
         if self.ws is not None:
-            self.ws.toast(text)
+            self.ws.wait_for("open", text if busy else "")
+            if not busy:
+                self.ws.toast(text)
         elif self.start is not None:
-            self.start.say(text)
+            self.start.say(text, busy)
 
     def open_video(self, path: str, more: list[str] = ()):
         """Reads the file first (in a thread); the open video stays until the new one is known to work."""
@@ -120,14 +127,15 @@ class EditorWindow(ctk.CTk):
         if missing:                           # also a video given on the command line
             self._say(trouble.tools_text(missing))
             return
-        self._say(f"Opening {os.path.basename(path)}…")
+        self._say(f"Opening {theme.short_name(path)}…", busy=True)
+        self.update_idletasks()               # seen at once, also when the dialog has just closed
 
         def work():
             src, error, others = None, "", None
             try:
                 src = open_media(path) if os.path.isfile(path) else None
                 error = "" if src else "it is not there any more"
-                others = read_videos(more) if src and more else None
+                others = read_files(more, is_audio(path)) if src and more else None
             except Exception as exc:                     # noqa: BLE001 - never stay on "Opening"
                 error = str(exc) or type(exc).__name__
             self.post(lambda: self._probed(n, path, src, error, others))
@@ -153,6 +161,8 @@ class EditorWindow(ctk.CTk):
                     claim.release()
                 self._say("")
                 return
+            if zen and not src[MAIN].has_video:          # there is no zen mode without a picture
+                self.ws.set_zen(False)
             self.ws.leave()
             self.ws = None
         if self.start is not None:
@@ -164,11 +174,11 @@ class EditorWindow(ctk.CTk):
         model = EditModel(self.after, self.after_cancel)
         model.open(src)
         if claim.shared:
-            model.notices.append("This video was open in another window too when it was opened here. The window that saves last wins: "
+            model.notices.append(f"This {model.thing} was open in another window too when it was opened here. The window that saves last wins: "
                                  "close the other one.")
         recent.opened(path)
         self.title(f"{os.path.basename(path)} - {TITLE}")
-        self.ws = Workspace(self, model, self.post, self.browse)
+        self.ws = Workspace(self, model, self.post, self.browse, self._formats)
         self.ws.pack(fill="both", expand=True)
         if zen:
             self.ws.set_zen(True)
@@ -220,7 +230,7 @@ class EditorWindow(ctk.CTk):
         for keys, name in (("cC", "copy_clips"), ("vV", "paste_clips")):
             for key in keys:
                 self.bind(f"<Control-{key}>", lambda e, n=name: self._clip_key(lambda ws: getattr(ws, n)()))
-        self.bind("<Control-comma>", lambda e: self._command(lambda ws: ws.show_page(SettingsPage)))
+        self.bind("<Control-comma>", lambda e: self._command(lambda ws: None if ws.model.audio else ws.show_page(SettingsPage)))
         for key in ("z", "Z"):                                      # Caps Lock gives Z too: the Shift bit tells
             self.bind(f"<Control-{key}>", lambda e: self._command(lambda ws: ws.redo() if e.state & 1 else ws.undo()))
         for key in ("y", "Y"):
@@ -254,7 +264,7 @@ class EditorWindow(ctk.CTk):
 
     def _cue_key(self, event, step: int):
         """Also from a field of a cue's page; its text box has this key itself. In other fields Tk's own meaning stays."""
-        if self.ws is None or event.state & 1 or focus_is_text(self) and not isinstance(self.ws.page, (CuePage, ScriptPage)):
+        if self.ws is None or self.ws.model.audio or event.state & 1 or focus_is_text(self) and not isinstance(self.ws.page, (CuePage, ScriptPage)):
             return None
         return self._command(lambda ws: ws.step_cue(step))
 

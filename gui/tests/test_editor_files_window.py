@@ -249,7 +249,7 @@ class EachClip(tw.WindowBase):
         self.m.undo()
         self.m.undo()
         self.press("Render", self.win)
-        self.assertEqual(self.widgets(self.ws.page, ctk.CTkSegmentedButton), [])
+        self.assertEqual([w.cget("values") for w in self.widgets(self.ws.page, ctk.CTkSegmentedButton)], [["MP4", "MP3", "M4A", "WAV", "FLAC"]])
         self.assertNotIn(theme.WARN_BG, [w.cget("fg_color") for w in self.widgets(self.ws.page, ctk.CTkFrame)])
 
 

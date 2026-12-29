@@ -27,6 +27,7 @@ class ClipEmbed(MpvEmbed):
         self.loading = False
         self.on_playing = lambda on: None  # called in a thread, at every change
         self.bar = True                   # mpv's own controls
+        self.picture = True               # False: an audio project; mpv only plays, and nothing of it is seen
 
     def script_path(self) -> str:
         return mpv_clips_script_path()
@@ -36,7 +37,8 @@ class ClipEmbed(MpvEmbed):
 
     def start(self, options: tuple = ()):
         """An empty player; show_clips() gives it something. OSError = it cannot be started."""
-        self.load("--idle=yes", options=(*OPTIONS, *options))
+        unseen = () if self.picture else ("--vid=no", "--vo=null", "--force-window=no", "--osc=no")      # vid: a cover is not a picture either
+        self.load("--idle=yes", options=(*OPTIONS, *options, *unseen))
         if not self.pipe_name:
             return
         if not self.bar:
@@ -114,7 +116,7 @@ class ClipEmbed(MpvEmbed):
         while not stale() and time.monotonic() < end:
             time.sleep(0.03)
             if (query_property(pipe, "path") == edl and query_property(pipe, "time-pos") is not None
-                    and query_property(pipe, "seeking") is False and query_property(pipe, "video-out-params")):
+                    and query_property(pipe, "seeking") is False and (not self.picture or query_property(pipe, "video-out-params"))):
                 return True
         return stale()
 

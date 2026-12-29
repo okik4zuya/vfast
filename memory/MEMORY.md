@@ -5,7 +5,7 @@ metadata:
   type: project
   tier: T0
   created: 2026-09-11 10:48
-  updated: 2026-12-29 12:15
+  updated: 2026-12-29 23:38
 ---
 
 # vfast — Memory Index
@@ -37,11 +37,14 @@ metadata:
 - [vfast-editor-script-page.md](memories/vfast-editor-script-page.md) — voiceover workflow (plan, core/cueplan.py), growing cue box, Ctrl+↑/↓, Script page; typing delay, traps
 - [vfast-editor-outside-changes.md](memories/vfast-editor-outside-changes.md) — editor reloads what Claude writes to .edit.json, core/cuetool.py, skill vfast-voiceover, tests on a hidden desktop
 - [vfast-editor-music.md](memories/vfast-editor-music.md) — phases A-C and D1 built (music; one-click Styles, Brighter, 0.5x; not click-tested), D2 (sound of the Styles) next: Music track, playlist, volume per clip, ducking, tracklist; phases A-E
+- [vfast-editor-audio.md](memories/vfast-editor-audio.md) — audio projects (open MP3, split, clips as audio files) and "Audio only" render: AU1 (engine) and AU2 (window) built, uncommitted; click-test open
 - [vfast-downloader.md](memories/vfast-downloader.md) — standalone downloader: all 4 phases built (engine, window, playlists, updating, exe, shortcut), decisions, how to drive the exe in a test, measurements, yt-dlp facts of 2026.12.12
 - [vfast-suite.md](memories/vfast-suite.md) — plan (not built): Editor + Recorder + Downloader in one folder with one bin/; vfast.exe deprecated, gaps left
 
 ## Change log
 
+- 2026-12-29 23:38: [[vfast-editor-audio]] line: AU2 built.
+- 2026-12-29 14:33: Added [[vfast-editor-audio]] (plan only).
 - 2026-12-29 12:15: [[vfast-downloader]] line: phase 4 done.
 - 2026-12-29 11:19: [[vfast-editor-music]] line: phase D1 done.
 - 2026-12-29 10:01: [[vfast-editor-music]] line: phase D planned anew.

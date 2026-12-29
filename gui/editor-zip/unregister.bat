@@ -10,7 +10,7 @@ if errorlevel 1 (
     echo Desktop: "vfast Editor" is gone.
 )
 
-for %%X in (mp4 mkv mov m4v webm avi) do (
+for %%X in (mp4 mkv mov m4v webm avi mp3 m4a aac wav flac ogg opus) do (
     "%REG%" delete "HKCU\Software\Classes\SystemFileAssociations\.%%X\shell\vfastEditor" /f >nul 2>nul
 )
 echo Right-click menu: "Edit with vfast Editor" is gone.

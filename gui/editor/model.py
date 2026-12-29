@@ -20,7 +20,7 @@ from core import musicedit as me
 from core import style as st
 from core import vo_record as vr
 from core import voiceover as vo
-from core.clip_render import load_media, probe_media
+from core.clip_render import EachRender, load_media, probe_media
 from core.edit_render import RenderError, cue_spans
 from core.sequence import Media, Sequence
 from core.sidecar import fingerprint, read_file, sidecar_path, write_sidecar
@@ -49,7 +49,7 @@ def can_write(folder: str) -> bool:
 
 
 def open_media(path: str) -> dict[str, Media]:
-    """Reads the video and the other files its saved edit uses (slow: call it in a thread). RenderError = no video."""
+    """Reads the video or audio file and the other files its saved edit uses (slow: call it in a thread). RenderError = it cannot be used."""
     main, saved = probe_media(path), sidecar_path(path, cs.EDIT)
     spec = read_file(saved, cs.EDIT)[0] if os.path.isfile(saved) else None
     return load_media(path, spec, main) if spec else {cs.MAIN: main}
@@ -61,6 +61,7 @@ class SongFile:
     path: str
     missing: bool = False
     has_audio: bool = True
+    duration: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,16 @@ class EditModel:
     @property
     def spec(self) -> dict:
         return self.session.spec
+
+    @property
+    def audio(self) -> bool:
+        """An audio project: an audio file was opened, there is no picture."""
+        return self.source is not None and not self.source.has_video
+
+    @property
+    def thing(self) -> str:
+        """What the user has open, for sentences."""
+        return "audio file" if self.audio else "video"
 
     @property
     def total(self) -> float:
@@ -257,6 +268,8 @@ class EditModel:
             if m is None or os.path.normcase(os.path.abspath(m.path)) != os.path.normcase(path):
                 try:
                     m = probe_media(path)
+                    if self.source.has_video and not m.has_video:      # as in core.clip_render.probe_beside
+                        raise RenderError("no video in this file")
                 except RenderError:
                     m = cs.missing_media(path, row["source"], self.source.fps)
                 self.media[row["id"]] = m
@@ -377,7 +390,9 @@ class EditModel:
 
     @property
     def tracks(self) -> tuple[str, ...]:
-        """Music only while there is some."""
+        """Music only while there is some. Of an audio project the others too: an edit changed from outside must not hide anything."""
+        if self.audio:
+            return tuple(t for t in TRACKS if t == "clips" or self.rows(t))
         return TRACKS if mu.has_songs(self.spec["music"]) else TRACKS[:-1]
 
     def ids(self, track: str) -> list[str]:
@@ -729,7 +744,8 @@ class EditModel:
 
     def song_file(self, file_id: str) -> SongFile | None:
         row = self.playlist.files.get(file_id)
-        return SongFile(cs.real_path(self.video, row), self.song_state.get(file_id) == "missing") if row else None
+        return SongFile(cs.real_path(self.video, row), self.song_state.get(file_id) == "missing",
+                        duration=row["seconds"]) if row else None
 
     @property
     def song_files(self) -> list[SongFile]:
@@ -923,6 +939,21 @@ class EditModel:
         at = {c["id"]: cs.cue_place(c, self.seq) for c in self.rows("voice")}
         found = [i for i in ids if (at[i] >= t - 1e-6 if step > 0 else at[i] < t - 1e-6)]
         return found[0 if step > 0 else -1] if found else None
+
+    def soundless(self, clips: list[str], music: bool = True) -> list[str]:
+        """Names of the clips in which nothing at all would be heard: they cannot become an audio file (core.clip_render.EachRender)."""
+        out = []
+        for i in clips:
+            p = self.seq[i]
+            own = self.media[p.clip.file].has_audio and not p.clip.mute and (p.clip.speed <= 1 or cs.fast_sound(self.spec, self.source) == "keep")
+            a, b = self.seq.seconds(p)
+            if own or music and any(x.file and x.seconds[0] < b and x.seconds[1] > a for x in self.playlist.parts):
+                continue
+            spec = EachRender._alone(self.spec, self.seq, p)
+            alone = cs.sequence_of(spec, self.media)
+            if not vo.mix_plan(cs.voice_out(spec, alone), self.home, alone.length).placements:
+                out.append(self.name("clips", i))
+        return out
 
     def silent_cues(self) -> list[str]:
         """Names of the cues that will not be heard because nothing was recorded / generated yet."""

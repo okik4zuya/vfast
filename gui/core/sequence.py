@@ -41,6 +41,7 @@ class Media:
     pix_fmt: str = ""
     colors: tuple = ("", "", "", "")      # range, matrix, primaries, transfer; "" = not said
     missing: bool = False
+    has_video: bool = True       # False: an audio file; its fps is then the grid for cuts
 
     def snap(self, t: float) -> float:
         """The time stamp of the frame nearest to t (0 stays 0: a file may start before its first frame)."""

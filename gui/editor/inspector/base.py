@@ -48,6 +48,10 @@ class Page(ctk.CTkFrame):
     def close(self):
         self.ws.show_block()
 
+    def clock(self, seconds: float) -> str:
+        """An audio project is cut on hundredths."""
+        return theme.clock(seconds, 2 if self.model.audio else 1)
+
     # ---- parts ----------------------------------------------------------------------------------------------
     def row(self, name: str = "", parent=None) -> ctk.CTkFrame:
         """name on the left, the caller packs the rest on the right"""
